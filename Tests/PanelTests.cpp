@@ -22,6 +22,14 @@ int main(){
     auto check=[](bool b,const char* what){if(!b){std::cerr<<"FAIL "<<what<<std::endl;std::exit(1);}};
     auto& k=editor->knobs;
     auto& p=k[1];auto& t=k[2];
+    // All real controls must fit the editor and not cover one another.
+    Component* controls[]={&k[0],&k[1],&k[2],&k[3],&editor->os,&editor->bypass,
+                            &editor->io,&editor->balance,&editor->autoGain,&editor->satLabel};
+    for(size_t i=0;i<std::size(controls);++i){
+        check(editor->getLocalBounds().contains(controls[i]->getBounds()),"control inside editor");
+        for(size_t j=i+1;j<std::size(controls);++j)
+            check(!controls[i]->getBounds().intersects(controls[j]->getBounds()),"control overlap");
+    }
     snapshot("TubeBox-idle");
     editor->balance.setToggleState(true,sendNotificationSync);
     p.setValue(63,sendNotificationSync);
@@ -72,9 +80,9 @@ int main(){
     auto more=run(.32f);
     editor->io.setToggleState(true,sendNotificationSync);
     check(std::abs(more-run(.32f))<.00001 && more>normal,"input and link");
-    check(run(0)==0 && editor->sat[2]==0,"silent decay");
+    check(run(0)==0 && editor->sat[0]==0 && editor->sat[1]==0 && editor->sat[2]==0,"silent stage and combined decay");
     run(.32f);
     editor->bypass.setToggleState(true,sendNotificationSync);
-    check(run(.32f)==0 && editor->sat[2]==0,"bypass");
+    check(run(.32f)==0 && editor->sat[0]==0 && editor->sat[1]==0 && editor->sat[2]==0,"bypass clears all saturation meters");
     proc->editorBeingDeleted(editor.get());editor.reset();proc->releaseResources();
 }
