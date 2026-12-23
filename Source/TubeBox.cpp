@@ -1,6 +1,5 @@
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "DSP.h"
-#include "FixedGain.h"
+#include "AutoGain.h"
 using namespace juce;
 using Tree=AudioProcessorValueTreeState;
 class TubeBox final: public AudioProcessor {
@@ -38,20 +37,6 @@ public:
     SmoothedValue<float> pa,tb,gain,wet,autoFade;
     SmoothedValue<float,ValueSmoothingTypes::Multiplicative> level,drive,linked;
     int ramp=2400, untilUpdate=0;
-    // Pure control law, evaluated along the very same knob ramps as the DSP.
-    // No detector, hold, envelope history or dependency on audio samples.
-    static float fixedGain(tube::Controls c,float in,float link) noexcept {
-        const float a=c.a*in;
-        float x=std::clamp(40.f*std::log10(a)+72.f,0.f,152.f);
-        float y=std::clamp(40.f*c.b,0.f,80.f);
-        int i=std::min(151,int(x)),j=std::min(79,int(y));
-        auto row=[&](int k){
-            return tube::mix(tube::calibration[k][j],tube::calibration[k][j+1],y-j);
-        };
-        float loss=tube::mix(row(i),row(i+1),x-i);
-        // Include the compensation already supplied by I/O Link.
-        return std::clamp(loss/std::max(a*c.b*c.g*link,1.e-10f),.00398107f,15.848932f);
-    }
     bool starting=true;
     TubeBox():AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true).withOutput("Output",AudioChannelSet::stereo(),true)){setLatencySamples(tube::delay);}
     bool isBusesLayoutSupported(const BusesLayout& x) const override {
@@ -107,6 +92,12 @@ public:
             untilUpdate=ramp;
         }
         untilUpdate-=n;
+        const tube::AutoGainBlock fixed(
+            pa.isSmoothing()||tb.isSmoothing()||gain.isSmoothing()||
+                drive.isSmoothing()||linked.isSmoothing(),
+            autoFade.getCurrentValue()>0.f||autoFade.getTargetValue()>0.f,
+            {pa.getTargetValue(),tb.getTargetValue(),gain.getTargetValue()},
+            drive.getTargetValue(),linked.getTargetValue());
         for(int i=0;i<n;++i) {
             const tube::Controls c{pa.getNextValue(),tb.getNextValue(),gain.getNextValue()};
             const float w=wet.getNextValue(),out=level.getNextValue(),in=drive.getNextValue(),link=linked.getNextValue();
@@ -127,7 +118,7 @@ public:
                 measured={};
             }
             const float amount=autoFade.getNextValue();
-            applied=amount>0.f?tube::mix(1.f,fixedGain(c,in,link),amount):1.f;
+            applied=amount>0.f?tube::mix(1.f,fixed.get(c,in,link),amount):1.f;
             for(int ch=0;ch<count;ch++){
                 float value=w==1.f?y[ch]*applied*out:tube::mix(ref[ch],y[ch]*applied*out,w);
                 buf[ch][i]=value;
