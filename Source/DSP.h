@@ -1,0 +1,194 @@
+#pragma once
+#include "Data.h"
+#include <cmath>
+#include <algorithm>
+#include <array>
+
+namespace tube {
+using namespace tbdata;
+constexpr int delay=80;
+inline float mix(float x,float y,float t) noexcept {return x+(y-x)*t;}
+struct Controls {float a,b,g;};
+inline Controls parameters(float p,float t) {
+    p=std::clamp(p,0.f,100.f); t=std::clamp(t,0.f,100.f);
+    int i=std::min(99,int(p)), j=std::min(99,int(t));
+    const float u=p-i,v=t-j;
+    auto g=[&](int k){return mix(gains[k][j],gains[k][j+1],v);};
+    const float a=mix(pentode[i],pentode[i+1],u),b=mix(triode[j],triode[j+1],v);
+    return {a,b,mix(g(i),g(i+1),u)/(a*b)};
+}
+inline float stageOne(float x) noexcept {
+    if(std::abs(x)>1.75f){
+        double pos=std::clamp(24000.+1000.*x,0.,48000.);
+        int i=std::min(47999,int(pos));
+        return mix(extended[i],extended[i+1],float(pos-i));
+    }
+    return x*(1+x*(.05094756f+x*(-.01561894f+x*(.00102832f-.000034114f*x))));
+}
+inline float stageTwo(float x) noexcept {
+    const double position=std::clamp(6500.+1000.*x,0.,13000.);
+    const int i=std::min(12999,int(position));
+    // Interpolation relative to the nearest knot avoids a bias near zero.
+    return mix(curve[i],curve[i+1],float(position-i));
+}
+struct HP {
+    double memory=0,alpha=0;
+    void set(double sr,double hz) {
+        double z=std::tan(3.141592653589793*hz/sr);
+        alpha=z/(1+z);
+    }
+    float run(float x) noexcept {
+        const double a=x-memory;
+        const double b=alpha*a;
+        memory+=2*b;
+        return float(a-b);
+    }
+};
+template<int N> struct History {
+    float data[2*N]{};
+    int pos=0;
+    const float* put(float x) noexcept {
+        data[pos]=data[pos+N]=x;
+        if(++pos==N)pos=0;
+        return data+pos;
+    }
+};
+template<int N> inline float dot(const float* a,const float* b) noexcept {
+    float s0=0,s1=0,s2=0,s3=0;
+    for(int i=0;i<N-1;i+=4){
+        s0+=a[i]*b[i];s1+=a[i+1]*b[i+1];
+        s2+=a[i+2]*b[i+2];s3+=a[i+3]*b[i+3];
+    }
+    return (s0+s1)+(s2+s3)+a[N-1]*b[N-1];
+}
+// Parallel first-order shelves. The inverse pair pre-emphasises the input
+// so the product remains flat for infinitesimal signals.
+struct ColourFilter {
+    float state[5]{}, step[5]{}, weight[5]{}, direct=1, reciprocal=1;
+    void set(double sr,int index){
+        direct=1;
+        for(int k=0;k<5;k++){
+            double z=3.141592653589793*frequencies[k]/sr;
+            step[k]=float(2*z/(1+z));
+            weight[k]=float(filterWeights[index][k]/(1+z));
+            direct+=weight[k];
+        }
+        reciprocal=1/direct;
+    }
+    template<bool inverse> float tick(float x) noexcept {
+        float offset=0;
+        for(int k=0;k<5;k++)offset+=weight[k]*state[k];
+        float in=inverse?(x+offset)*reciprocal:x;
+        for(int k=0;k<5;k++)state[k]+=(in-state[k])*step[k];
+        return inverse?in:in*direct-offset;
+    }
+};
+// Meter-only taps, taken at the same phase of each host sample. The
+// comparison path uses the same drive and interstage filters with unity
+// waveshapers. No meter data is ever fed back into audio or gain control.
+struct TubeReadings {
+    float pentodeIn=0, pentodeOut=0, triodeIn=0, triodeOut=0, linearOut=0;
+};
+struct Window {
+    struct Power {
+        double sum=0,square=0;
+        void add(double x) noexcept {sum+=x;square+=x*x;}
+        double ac(int n)const noexcept {return std::max(0.,square-sum*sum/n);}
+    };
+    struct Pair {
+        Power reference,error;
+        void add(float x,float y) noexcept {reference.add(x);error.add(y-x);}
+    };
+    Pair readings[2][3];
+    double signalPower=0;
+    int frames=0;
+    void add(int ch,float in,const TubeReadings& s) noexcept {
+        signalPower+=double(in)*in;
+        readings[ch][0].add(s.pentodeIn,s.pentodeOut);
+        readings[ch][1].add(s.triodeIn,s.triodeOut);
+        readings[ch][2].add(s.linearOut,s.triodeOut);
+    }
+    float relative(int k)const noexcept {
+        if(frames==0||signalPower<frames*1.e-9)return 0;
+        double numerator=0,denominator=0;
+        for(auto& channel:readings){
+            numerator+=channel[k].error.ac(frames);
+            denominator+=channel[k].reference.ac(frames);
+        }
+        if(denominator<frames*1.e-15)return 0;
+        return float(std::sqrt(numerator/denominator));
+    }
+};
+struct Engine {
+    TubeReadings reading;
+    ColourFilter linearBetween;
+    HP linearMid;
+    ColourFilter pre1,pre2,between,after;
+    int factor=4;
+    HP mid;
+    History<321> down;
+    const float (*up)[81]=nullptr; const float *lp=nullptr;
+    void setup(double sr,int os) {
+        factor=1<<os;
+        int s=0;
+        for(int j=1;j<6;j++) if(std::abs(sr-rates[j])<std::abs(sr-rates[s]))s=j;
+        mid.set(sr*factor,1.76867);
+        linearMid.set(sr*factor,1.76867);linearBetween.set(sr*factor,0);
+        pre1.set(sr*factor,0);pre2.set(sr*factor,1);
+        between.set(sr*factor,0);after.set(sr*factor,1);
+        up=os==2?up4[s]:os==1?up2[s]:up1[s];
+        lp=os==2?down4:os==1?down2:down1;
+    }
+    template<int F> float tick(const float* input,const Controls& c) noexcept {
+        float out=0;
+        for(int ph=0;ph<F;ph++) {
+            float a=dot<81>(input,up[ph]);
+            a=pre1.tick<true>(pre2.tick<true>(a));
+            const float x1=a*c.a,y1=stageOne(x1);
+            const float x2=between.tick<false>(mid.run(y1))*c.b,y2=stageTwo(x2);
+            float y=after.tick<false>(y2);
+            const float linear=linearBetween.tick<false>(linearMid.run(x1))*c.b;
+            if(!ph)reading={x1,y1,x2,y2,linear};
+            if constexpr(F==1)out=down.put(y)[280];
+            else {
+                auto ptr=down.put(y);
+                if(!ph)out=dot<F*80+1>(ptr+320-F*80,lp);
+            }
+        }
+        return out;
+    }
+    float run(const float* x,const Controls& c) noexcept {
+        return factor==4?tick<4>(x,c):factor==2?tick<2>(x,c):tick<1>(x,c);
+    }
+};
+struct Channel {
+    HP pre,extra,post;
+    History<81> in,dry;
+    Engine engine[2]; int current=0,remaining=0;
+    double rate=48000;
+    void prepare(double sr,int os) {
+        *this=Channel{}; rate=sr;
+        pre.set(sr,.77487); extra.set(sr,.35573); post.set(sr,.77487);
+        engine[0].setup(sr,os);
+    }
+    void setMode(int os) {
+        if(remaining || engine[current].factor==(1<<os)) return;
+        auto& next=engine[1-current];
+        next=Engine{};
+        next.setup(rate,os);
+        next.mid.memory=engine[current].mid.memory;
+        next.linearMid.memory=engine[current].linearMid.memory;
+        remaining=336;
+    }
+    float process(float x,const Controls& c) noexcept {
+        auto buf=in.put(pre.run(extra.run(x)));
+        float shaped=engine[current].run(buf,c);
+        if(remaining) {
+            float second=engine[1-current].run(buf,c);
+            shaped=mix(shaped,second,std::max(0.f,1.f-remaining/256.f));
+            if(!--remaining)current=1-current;
+        }
+        return post.run(shaped)*c.g;
+    }
+};
+}

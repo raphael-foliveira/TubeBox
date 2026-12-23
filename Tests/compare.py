@@ -1,0 +1,26 @@
+from pathlib import Path
+import numpy as np, pedalboard as pb, sys
+old, new = (pb.load_plugin(str(Path(path).resolve())) for path in sys.argv[1:3])
+assert set(old.parameters)==set(new.parameters)
+rng=np.random.default_rng(136)
+runs=0
+for sr in (44100,48000,88200,96000,176400,192000):
+    x=rng.normal(size=(2,16384)).astype(np.float32)*.29
+    x[:,6500:7200]=0
+    x[:,13000:]=x[:1,13000:]
+    for factor in (0,.5,1):
+        for ag in (0,1):
+            for ch in (1,2):
+                for k,v in dict(pentode=.71 if ch==2 else .25,triode=.97 if ag else .36,input_db=.64,output_db=.42,oversampling=factor,balance_link=ag,input_output_link=ch-1,auto_gain=ag,bypass=0).items():
+                    old.parameters[k].raw_value=v
+                new.raw_state=old.raw_state
+                assert all(abs(new.parameters[k].raw_value-par.raw_value)<1e-6 for k,par in old.parameters.items())
+                a,b=(q(x[:ch].copy(),sr,buffer_size=127 if ag else 512,reset=True) for q in (old,new))
+                assert np.isfinite(b).all() and a.tobytes()==b.tobytes(),(sr,factor,ag,ch,np.max(np.abs(a-b)))
+                runs+=1
+print(runs,"bit-identical renders, including preset transfer between builds")
+for q in (old,new):
+    q.parameters['bypass'].raw_value=1
+a,b=(q(x.copy(),48000,buffer_size=512,reset=True) for q in (old,new))
+assert a.tobytes()==b.tobytes()
+print("Bypass bit-identical")

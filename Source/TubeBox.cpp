@@ -1,0 +1,168 @@
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "DSP.h"
+#include "FixedGain.h"
+using namespace juce;
+using Tree=AudioProcessorValueTreeState;
+class TubeBox final: public AudioProcessor {
+public:
+    static Tree::ParameterLayout layout() {
+        Tree::ParameterLayout l;
+        l.add(std::make_unique<AudioParameterFloat>(ParameterID{"pentode",1},"Pentode",NormalisableRange<float>(0,100,.01f),50.f),
+            std::make_unique<AudioParameterFloat>(ParameterID{"triode",1},"Triode",NormalisableRange<float>(0,100,.01f),50.f),
+            std::make_unique<AudioParameterFloat>(ParameterID{"output",1},"Output",NormalisableRange<float>(-24,24,.01f),0.f,AudioParameterFloatAttributes().withLabel("dB")),
+            std::make_unique<AudioParameterChoice>(ParameterID{"oversampling",1},"Oversampling",StringArray{"1x","2x","4x"},2),
+            std::make_unique<AudioParameterBool>(ParameterID{"bypass",1},"Bypass",false),
+            std::make_unique<AudioParameterFloat>(ParameterID{"input",1},"Input",NormalisableRange<float>(-24,24,.01f),0.f,AudioParameterFloatAttributes().withLabel("dB")),
+            std::make_unique<AudioParameterBool>(ParameterID{"balance",1},"Balance link",false),
+            std::make_unique<AudioParameterBool>(ParameterID{"iolink",1},"Input output link",false),
+            std::make_unique<AudioParameterBool>(ParameterID{"autogain",1},"Auto gain",false));
+        return l;
+    }
+    Tree params{*this,nullptr,"TubeBox",layout()};
+    std::atomic<float>* p=params.getRawParameterValue("pentode"), *t=params.getRawParameterValue("triode"),
+        *trim=params.getRawParameterValue("output"), *os=params.getRawParameterValue("oversampling"), *bp=params.getRawParameterValue("bypass");
+    std::atomic<float> peaks[2]{{0.f},{0.f}};
+    tube::Channel channels[2];
+    std::atomic<float> saturation[3]{{0.f},{0.f},{0.f}};
+    std::atomic<unsigned> meterFrame{0};
+    tube::Window measured;
+    int windowFrames=1920;
+    void clearSaturation() noexcept {
+        measured={};
+        for(auto& v:saturation)v.store(0.f,std::memory_order_relaxed);
+        meterFrame.fetch_add(1,std::memory_order_release);
+    }
+    std::atomic<float>* input=params.getRawParameterValue("input"), *io=params.getRawParameterValue("iolink"),
+        *automatic=params.getRawParameterValue("autogain");
+    std::atomic<float> autoReadout{0.f},linkReadout{0.f};
+    SmoothedValue<float> pa,tb,gain,wet,autoFade;
+    SmoothedValue<float,ValueSmoothingTypes::Multiplicative> level,drive,linked;
+    int ramp=2400, untilUpdate=0;
+    // Pure control law, evaluated along the very same knob ramps as the DSP.
+    // No detector, hold, envelope history or dependency on audio samples.
+    static float fixedGain(tube::Controls c,float in,float link) noexcept {
+        const float a=c.a*in;
+        float x=std::clamp(40.f*std::log10(a)+72.f,0.f,152.f);
+        float y=std::clamp(40.f*c.b,0.f,80.f);
+        int i=std::min(151,int(x)),j=std::min(79,int(y));
+        auto row=[&](int k){
+            return tube::mix(tube::calibration[k][j],tube::calibration[k][j+1],y-j);
+        };
+        float loss=tube::mix(row(i),row(i+1),x-i);
+        // Include the compensation already supplied by I/O Link.
+        return std::clamp(loss/std::max(a*c.b*c.g*link,1.e-10f),.00398107f,15.848932f);
+    }
+    bool starting=true;
+    TubeBox():AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true).withOutput("Output",AudioChannelSet::stereo(),true)){setLatencySamples(tube::delay);}
+    bool isBusesLayoutSupported(const BusesLayout& x) const override {
+        auto in=x.getMainInputChannelSet();
+        return in==x.getMainOutputChannelSet() && (in==AudioChannelSet::stereo()||in==AudioChannelSet::mono());
+    }
+    AudioProcessorParameter* getBypassParameter() const override {return params.getParameter("bypass");}
+    void prepareToPlay(double sr,int block) override {
+        setLatencySamples(tube::delay);
+        ignoreUnused(block);
+        windowFrames=jmax(1,roundToInt(sr*.04));
+        ramp=int(std::ceil(sr*.05));
+        for(auto* v:{&pa,&tb,&gain})v->reset(ramp);
+        wet.reset(sr,.012);autoFade.reset(sr,.05);
+        level.reset(sr,.025);drive.reset(sr,.025);linked.reset(sr,.025);
+        starting=true;
+    }
+    void reset() override {starting=true;}
+    void releaseResources() override {}
+    void processBlock(AudioBuffer<float>& audio,MidiBuffer&) override {render(audio,bp->load()>.5f);}
+    void processBlockBypassed(AudioBuffer<float>& audio,MidiBuffer&) override {render(audio,true);}
+    void render(AudioBuffer<float>& audio,bool bypass) {
+        ScopedNoDenormals no;
+        int count=jmin(2,audio.getNumChannels()),n=audio.getNumSamples();
+        if(!count||!n)return;
+        const int mode=jlimit(0,2,roundToInt(os->load()));
+        auto target=tube::parameters(p->load(),t->load());
+        auto update=[this](auto& v,float x){if(starting)v.setCurrentAndTargetValue(x);else v.setTargetValue(x);};
+        if(starting||bypass)clearSaturation();
+        if(starting){
+            untilUpdate=0;
+            update(pa,target.a);update(tb,target.b);update(gain,target.g);
+        }
+        float inDb=input->load();
+        update(level,Decibels::decibelsToGain(trim->load()));
+        update(drive,Decibels::decibelsToGain(inDb));
+        update(linked,Decibels::decibelsToGain(io->load()>.5f?-inDb:0.f));
+        update(wet,bypass?0.f:1.f);
+        update(autoFade,automatic->load()>.5f?1.f:0.f);
+        for(int ch=0;ch<count;++ch) {
+            if(starting)channels[ch].prepare(getSampleRate(),mode);
+            else channels[ch].setMode(mode);
+        }
+        starting=false;
+        float m[2]{};
+        auto buf=audio.getArrayOfWritePointers();
+        float applied=1.f;
+        // Match the block-quantised drive ramp without moving controls mid-block.
+        if(untilUpdate<=0){
+            int length=((ramp+n-1)/n)*n;
+            for(auto* s:{&pa,&tb,&gain})if(!s->isSmoothing())s->reset(length);
+            pa.setTargetValue(target.a);tb.setTargetValue(target.b);gain.setTargetValue(target.g);
+            untilUpdate=ramp;
+        }
+        untilUpdate-=n;
+        for(int i=0;i<n;++i) {
+            const tube::Controls c{pa.getNextValue(),tb.getNextValue(),gain.getNextValue()};
+            const float w=wet.getNextValue(),out=level.getNextValue(),in=drive.getNextValue(),link=linked.getNextValue();
+            float ref[2]{},y[2]{};
+            for(int ch=0;ch<count;ch++){
+                float x=buf[ch][i];
+                ref[ch]=channels[ch].dry.put(x)[0];
+                y[ch]=channels[ch].process(x*in,c)*link;
+                if(!bypass){
+                    auto& path=channels[ch];
+                    measured.add(ch,ref[ch]*in,path.engine[path.current].reading);
+                }
+            }
+            if(!bypass && ++measured.frames>=windowFrames){
+                for(int k=0;k<3;++k)
+                    saturation[k].store(measured.relative(k),std::memory_order_relaxed);
+                meterFrame.fetch_add(1,std::memory_order_release);
+                measured={};
+            }
+            const float amount=autoFade.getNextValue();
+            applied=amount>0.f?tube::mix(1.f,fixedGain(c,in,link),amount):1.f;
+            for(int ch=0;ch<count;ch++){
+                float value=w==1.f?y[ch]*applied*out:tube::mix(ref[ch],y[ch]*applied*out,w);
+                buf[ch][i]=value;
+                m[ch]=jmax(m[ch],std::abs(value));
+            }
+        }
+        autoReadout.store(Decibels::gainToDecibels(applied));linkReadout.store(Decibels::gainToDecibels(linked.getCurrentValue()));
+        for(int ch=0;ch<2;ch++)peaks[ch].store(jmax(peaks[ch].load(),m[ch]));
+    }
+    const String getName()const override{return "TubeBox";}
+    bool acceptsMidi()const override{return false;}
+    bool producesMidi()const override{return false;}
+    bool isMidiEffect()const override{return false;}
+    double getTailLengthSeconds()const override{return 1.5;}
+    int getNumPrograms()override{return 1;}
+    int getCurrentProgram()override{return 0;}
+    void setCurrentProgram(int)override{}
+    const String getProgramName(int)override{return "Default";}
+    void changeProgramName(int,const String&)override{}
+    bool hasEditor()const override{return true;}
+    AudioProcessorEditor* createEditor()override;
+    void getStateInformation(MemoryBlock& dest)override{auto xml=params.copyState().createXml();copyXmlToBinary(*xml,dest);}
+    void setStateInformation(const void* data,int size)override{
+        auto xml=getXmlFromBinary(data,size);
+        if(xml && xml->hasTagName("TubeBox")){
+            auto state=ValueTree::fromXml(*xml);
+            for(auto key:{"input","balance","iolink","autogain"}){
+                if(!state.getChildWithProperty("id",key).isValid()){
+                    ValueTree item("PARAM");item.setProperty("id",key,nullptr);
+                    item.setProperty("value",0.f,nullptr);state.addChild(item,-1,nullptr);
+                }
+            }
+            params.replaceState(state);
+        }
+    }
+};
+AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new TubeBox();}
+#include "Panel.h"
