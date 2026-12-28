@@ -17,7 +17,9 @@ public:
             std::make_unique<AudioParameterBool>(ParameterID{"autogain",1},"Auto gain",false),
             std::make_unique<AudioParameterBool>(ParameterID{"zero",1},"Zero latency",false,
                 AudioParameterBoolAttributes().withAutomatable(false)),
-            std::make_unique<AudioParameterBool>(ParameterID{"hflift",1},"HF Lift",true));
+            std::make_unique<AudioParameterBool>(ParameterID{"hflift",1},"HF Lift",true),
+            std::make_unique<AudioParameterBool>(ParameterID{"pentodeOn",1},"Pentode enabled",true),
+            std::make_unique<AudioParameterBool>(ParameterID{"triodeOn",1},"Triode enabled",true));
         return l;
     }
     Tree params{*this,nullptr,"TubeBox",layout()};
@@ -43,7 +45,10 @@ public:
         *automatic=params.getRawParameterValue("autogain");
     std::atomic<float> autoReadout{0.f},linkReadout{0.f};
     std::atomic<float>* lift=params.getRawParameterValue("hflift");
+    std::atomic<float>* pentodeOn=params.getRawParameterValue("pentodeOn"),
+                       *triodeOn=params.getRawParameterValue("triodeOn");
     SmoothedValue<float> pa,tb,gain,wet,autoFade,neutral;
+    SmoothedValue<float> pentodeGain,triodeGain,pentodeMix,triodeMix;
     SmoothedValue<float,ValueSmoothingTypes::Multiplicative> level,drive,linked;
     int ramp=2400, untilUpdate=0;
     std::atomic<float>* zero=params.getRawParameterValue("zero");
@@ -68,7 +73,8 @@ public:
         ignoreUnused(block);
         windowFrames=jmax(1,roundToInt(sr*.04));
         ramp=int(std::ceil(sr*.05));
-        for(auto* v:{&pa,&tb,&gain})v->reset(ramp);
+        for(auto* v:{&pa,&tb,&gain,&pentodeGain,&triodeGain})v->reset(ramp);
+        pentodeMix.reset(sr,.025);triodeMix.reset(sr,.025);
         neutral.reset(sr,.025);wet.reset(sr,.012);autoFade.reset(sr,.05);
         level.reset(sr,.025);drive.reset(sr,.025);linked.reset(sr,.025);
         starting=true;
@@ -87,7 +93,12 @@ public:
         int count=jmin(2,audio.getNumChannels()),n=audio.getNumSamples();
         if(!count||!n)return;
         const int mode=zero->load()>.5f?-1:jlimit(0,2,roundToInt(os->load()));
-        auto target=tube::parameters(p->load(),t->load());
+        const float pv=p->load(),tv=t->load();
+        const auto target=tube::parameters(pv,tv);
+        // The other tube's centre position is unity drive. Read only its
+        // static trim from the gain map, without moving either host control.
+        const float pGain=tube::parameters(pv,50.f).g;
+        const float tGain=tube::parameters(50.f,tv).g;
         auto update=[this](auto& v,float x){if(starting)v.setCurrentAndTargetValue(x);else v.setTargetValue(x);};
         if constexpr(monitor){
             if(starting||activeEpoch!=epoch){
@@ -100,8 +111,11 @@ public:
         }
         if(starting){
             untilUpdate=0;
+            update(pentodeGain,pGain);update(triodeGain,tGain);
             update(pa,target.a);update(tb,target.b);update(gain,target.g);
         }
+        update(pentodeMix,pentodeOn->load()>.5f?1.f:0.f);
+        update(triodeMix,triodeOn->load()>.5f?1.f:0.f);
         float inDb=input->load();
         update(level,Decibels::decibelsToGain(trim->load()));
         update(drive,Decibels::decibelsToGain(inDb));
@@ -123,19 +137,26 @@ public:
         // Match the block-quantised drive ramp without moving controls mid-block.
         if(untilUpdate<=0){
             int length=((ramp+n-1)/n)*n;
-            for(auto* s:{&pa,&tb,&gain})if(!s->isSmoothing())s->reset(length);
+            for(auto* s:{&pa,&tb,&gain,&pentodeGain,&triodeGain})if(!s->isSmoothing())s->reset(length);
             pa.setTargetValue(target.a);tb.setTargetValue(target.b);gain.setTargetValue(target.g);
+            pentodeGain.setTargetValue(pGain);triodeGain.setTargetValue(tGain);
             untilUpdate=ramp;
         }
         untilUpdate-=n;
         const tube::AutoGainBlock fixed(
             pa.isSmoothing()||tb.isSmoothing()||gain.isSmoothing()||
-                drive.isSmoothing()||linked.isSmoothing(),
+                drive.isSmoothing()||linked.isSmoothing()||pentodeMix.isSmoothing()||
+                triodeMix.isSmoothing()||pentodeGain.isSmoothing()||triodeGain.isSmoothing(),
             autoFade.getCurrentValue()>0.f||autoFade.getTargetValue()>0.f,
-            {pa.getTargetValue(),tb.getTargetValue(),gain.getTargetValue()},
+            tube::route({pa.getTargetValue(),tb.getTargetValue(),gain.getTargetValue()},
+                        pentodeGain.getTargetValue(),triodeGain.getTargetValue(),
+                        pentodeMix.getTargetValue(),triodeMix.getTargetValue()),
             drive.getTargetValue(),linked.getTargetValue());
         for(int i=0;i<n;++i) {
-            const tube::Controls c{pa.getNextValue(),tb.getNextValue(),gain.getNextValue()};
+            auto smooth=[](float x){return x*x*(3.f-2.f*x);};
+            const auto c=tube::route({pa.getNextValue(),tb.getNextValue(),gain.getNextValue()},
+                pentodeGain.getNextValue(),triodeGain.getNextValue(),
+                smooth(pentodeMix.getNextValue()),smooth(triodeMix.getNextValue()));
             const float w=wet.getNextValue(),out=level.getNextValue(),in=drive.getNextValue(),link=linked.getNextValue();
             const float correction=neutral.getNextValue();
             float ref[2]{},y[2]{};
@@ -197,10 +218,12 @@ public:
         auto xml=getXmlFromBinary(data,size);
         if(xml && xml->hasTagName("TubeBox")){
             auto state=ValueTree::fromXml(*xml);
-            for(auto key:{"input","balance","iolink","autogain","zero","hflift"}){
+            for(auto key:{"input","balance","iolink","autogain","zero","hflift","pentodeOn","triodeOn"}){
                 if(!state.getChildWithProperty("id",key).isValid()){
                     ValueTree item("PARAM");item.setProperty("id",key,nullptr);
-                    item.setProperty("value",String(key)=="hflift"?1.f:0.f,nullptr);state.addChild(item,-1,nullptr);
+                    auto* param=params.getParameter(key);
+                    item.setProperty("value",param->convertFrom0to1(param->getDefaultValue()),nullptr);
+                    state.addChild(item,-1,nullptr);
                 }
             }
             params.replaceState(state);
