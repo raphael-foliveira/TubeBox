@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TubeBox VERSION 1.3.0 LANGUAGES C CXX)
+project(TubeBox VERSION 1.4.0 LANGUAGES C CXX)
 find_package(JUCE CONFIG REQUIRED)
 juce_add_plugin(TubeBox
     COMPANY_NAME "DundasDSP"
@@ -21,6 +21,9 @@ endif()
 option(TUBEBOX_BUILD_TESTS "Build the offscreen editor and DSP checks" OFF)
 if(TUBEBOX_BUILD_TESTS)
     enable_testing()
+    add_executable(TubeBoxVoicingTests Tests/VoicingTests.cpp)
+    target_compile_features(TubeBoxVoicingTests PRIVATE cxx_std_17)
+    add_test(NAME TubeBoxVoicing COMMAND TubeBoxVoicingTests)
     add_executable(TubeBoxAutoGainTests Tests/AutoGainTests.cpp)
     target_compile_features(TubeBoxAutoGainTests PRIVATE cxx_std_17)
     add_test(NAME TubeBoxAutoGain COMMAND TubeBoxAutoGainTests)

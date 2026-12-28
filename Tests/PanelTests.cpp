@@ -1,8 +1,100 @@
 #include "../Source/TubeBox.cpp"
 #include <iostream>
 using namespace juce;
+
+// Exercise the real processor, including host bypass and editor recreation.
+static void checkProcessor(){
+    auto check=[](bool ok,const char* what){
+        if(!ok){std::cerr<<"FAIL "<<what<<std::endl;std::exit(1);}
+    };
+    auto set=[](TubeBox& p,const char* id,float x){p.params.getParameter(id)->setValueNotifyingHost(x);};
+    MidiBuffer events;
+    for(int channels:{1,2})for(int rate:{44100,48000,88200,96000,176400,192000}){
+        TubeBox a,b;
+        for(auto* p:{&a,&b}){
+            p->setPlayConfigDetails(channels,channels,rate,512);
+            p->prepareToPlay(rate,512);
+        }
+        check(!a.params.getParameter("zero")->isAutomatable(),"PDC cannot be automated");
+        check(a.params.getParameter("hflift")->isAutomatable(),"lift is automatable");
+        set(a,"zero",1);set(a,"hflift",0);
+        check(a.getLatencySamples()==0 && b.getLatencySamples()==80 && *b.lift==1,"per-instance state");
+        MemoryBlock saved;a.getStateInformation(saved);
+        set(a,"zero",0);set(a,"hflift",1);
+        a.setStateInformation(saved.getData(),int(saved.getSize()));
+        check(a.getLatencySamples()==0 && *a.lift==0,"state recall");
+        AudioBuffer<float> x(channels,512);
+        for(int mode=0;mode<4;++mode){
+            set(a,"zero",mode==3);set(a,"oversampling",std::min(mode,2)*.5f);
+            int delay=mode==3?0:80;
+            check(a.getLatencySamples()==delay,"latency");
+            for(bool dry:{true,false}){
+                a.reset();x.clear();x.setSample(0,0,.01f);
+                if(dry)a.processBlockBypassed(x,events);
+                else a.processBlock(x,events);
+                if(dry)for(int i=0;i<512;++i)
+                    check(x.getSample(0,i)==(i==delay?.01f:0.f),"dry tap");
+                else{
+                    auto* data=x.getReadPointer(0);
+                    if(delay==0)check(std::abs(data[0])>.0001f,"live first sample");
+                    else check(std::abs(data[80])>.001f,"aligned wet impulse");
+                }
+                if(channels==2)check(x.getMagnitude(1,0,512)==0,"channel isolation");
+            }
+        }
+        int pos=0;
+        a.reset();b.reset();
+        std::unique_ptr<panel::Editor> editor;
+        auto close=[&]{a.editorBeingDeleted(editor.get());editor.reset();};
+        for(int block=0;block<180;++block){
+            if(block==0||block==55||block==83)
+                editor.reset(static_cast<panel::Editor*>(a.createEditorIfNeeded()));
+            if(block==31||block==82||block==160)close();
+            const int n=std::array<int,5>{17,64,127,256,512}[block%5];
+            AudioBuffer<float> left(channels,n),right(channels,n);
+            for(int i=0;i<n;++i,++pos)for(int ch=0;ch<channels;++ch)
+                left.setSample(ch,i,.3f*std::sin(float(pos)*(.06f+.02f*ch)));
+            right.makeCopyOf(left);
+            for(auto* p:{&a,&b}){
+                set(*p,"zero",block>=70&&block<115);
+                set(*p,"hflift",(block/21)%2);
+                set(*p,"oversampling",.5f*((block/13)%3));
+                set(*p,"autogain",(block/17)%2);set(*p,"iolink",(block/26)%2);
+                set(*p,"pentode",.4f+.1f*((block/16)%4));
+                set(*p,"input",.45f+.03f*((block/11)%5));
+                set(*p,"bypass",(block/27)%2);
+                auto& buf=p==&a?left:right;
+                if(block%19==0)p->processBlockBypassed(buf,events);
+                else p->processBlock(buf,events);
+            }
+            for(int ch=0;ch<channels;++ch)
+                check(std::memcmp(left.getReadPointer(ch),right.getReadPointer(ch),n*sizeof(float))==0,
+                      "editor changed automated audio");
+        }
+        check(b.meterFrame.load()==0,"inactive meter");
+    }
+    TubeBox a;
+    a.setPlayConfigDetails(2,2,48000,480);a.prepareToPlay(48000,480);
+    AudioBuffer<float> buf(2,480);
+    float last=0,largest=0;
+    for(int block=0;block<120;++block){
+        if(block%20==5)set(a,"zero",(block/20)%2);
+        if(block%17==0)set(a,"hflift",(block/17)%2);
+        for(int i=0;i<480;++i)for(int ch=0;ch<2;++ch)
+            buf.setSample(ch,i,.12f*float(std::sin(MathConstants<double>::twoPi*(block*480+i)*317/48000)));
+        a.processBlock(buf,events);
+        for(int i=0;i<480;++i){
+            float v=buf.getSample(0,i);
+            largest=std::max(largest,std::abs(v-last));last=v;
+        }
+    }
+    std::cout<<"Peak adjacent-sample step on 317 Hz transitions "<<largest<<std::endl;
+    check(largest<.009f,"mode switch discontinuity");
+}
+
 int main(){
     ScopedJuceInitialiser_GUI init;
+    checkProcessor();
     std::unique_ptr<TubeBox> proc(new TubeBox());
     proc->setPlayConfigDetails(2,2,48000,480);
     proc->prepareToPlay(48000,480);
@@ -24,7 +116,7 @@ int main(){
     auto& p=k[1];auto& t=k[2];
     // All real controls must fit the editor and not cover one another.
     Component* controls[]={&k[0],&k[1],&k[2],&k[3],&editor->os,&editor->bypass,
-                            &editor->io,&editor->balance,&editor->autoGain,&editor->satLabel};
+                            &editor->io,&editor->balance,&editor->autoGain,&editor->zero,&editor->lift,&editor->satLabel};
     for(size_t i=0;i<std::size(controls);++i){
         check(editor->getLocalBounds().contains(controls[i]->getBounds()),"control inside editor");
         for(size_t j=i+1;j<std::size(controls);++j)
@@ -36,11 +128,18 @@ int main(){
     check(std::abs(t.getValue()-37)<.001,"paired edit");
     click(p);
     check(std::abs(p.getValue()-50)<.001 && std::abs(t.getValue()-37)<.001,"independent reset");
-    for(auto* sw:{&editor->balance,&editor->io,&editor->autoGain,&editor->bypass}){
+    for(auto* sw:{&editor->balance,&editor->io,&editor->autoGain,&editor->bypass,&editor->zero}){
         sw->setToggleState(true,sendNotificationSync);click(*sw);
         check(!sw->getToggleState()&&sw->parameter->getValue()==0,"switch reset");
         click(*sw);check(!sw->getToggleState(),"switch remains off");
     }
+    editor->lift.setToggleState(false,sendNotificationSync);
+    click(editor->lift);
+    check(editor->lift.getToggleState() && proc->lift->load()==1,"HF Lift reset");
+    editor->zero.setToggleState(true,sendNotificationSync);
+    check(proc->getLatencySamples()==0 && !editor->os.isEnabled(),"zero latency panel");
+    click(editor->zero);
+    check(editor->os.isEnabled() && proc->getLatencySamples()==80,"restore latency");
     editor->os.setSelectedId(1,sendNotificationSync);click(editor->os);
     check(editor->os.getSelectedId()==3,"OS default");
     for(auto& s:k){
@@ -52,15 +151,15 @@ int main(){
         check(std::abs(s.getValue()-val)<.001,"text reset");
     }
     for(auto* q:proc->getParameters())check(std::abs(q->getValue()-q->getDefaultValue())<.0001,"default");
-    std::cout<<"Ctrl+click all nine controls, four value boxes and Balance isolation passed"<<std::endl;
+    std::cout<<"Ctrl+click all eleven controls, four value boxes and Balance isolation passed"<<std::endl;
     AudioBuffer<float> buf(2,480);MidiBuffer events;
     auto run=[&](float x){
         for(int i=0;i<100;++i){
             for(int ch=0;ch<2;ch++)for(int j=0;j<480;j++)buf.setSample(ch,j,float(x*std::sin(MathConstants<double>::twoPi*j/48)));
             proc->processBlock(buf,events);
-            if(i%4==3)editor->timerCallback();
+            if(editor && i%4==3)editor->timerCallback();
         }
-        std::cout<<"Amplitude "<<x<<" P "<<p.getValue()<<" T "<<t.getValue()<<" percent:";
+        if(editor)std::cout<<"Amplitude "<<x<<" P "<<editor->knobs[1].getValue()<<" T "<<editor->knobs[2].getValue()<<" percent:";
         for(auto& v:proc->saturation)std::cout<<" "<<v.load()*100;
         std::cout<<std::endl;
         return proc->saturation[2].load();
@@ -73,10 +172,20 @@ int main(){
     editor->autoGain.setToggleState(true,sendNotificationSync);
     auto normal=run(.32f);
     snapshot("TubeBox-active");
-    k[3].setValue(-18,sendNotificationSync);
+    auto before=editor->sat[2];
+    proc->editorBeingDeleted(editor.get());editor.reset();
+    run(.32f);
+    editor.reset(static_cast<panel::Editor*>(proc->createEditorIfNeeded()));
+    editor->timerCallback();
+    check(editor->sat[2]==0 && editor->meter[0]==-80,"no stale readings");
+    check(std::abs(run(.32f)-before)<.0001f,"meter reconvergence");
+    editor->lift.setToggleState(false,sendNotificationSync);
+    check(std::abs(run(.32f)-normal)<.0001f,"HF Lift does not affect SAT");
+    editor->lift.setToggleState(true,sendNotificationSync);
+    editor->knobs[3].setValue(-18,sendNotificationSync);
     editor->autoGain.setToggleState(false,sendNotificationSync);
     check(std::abs(normal-run(.32f))<.00001,"trim and AG independence");
-    k[0].setValue(6,sendNotificationSync);
+    editor->knobs[0].setValue(6,sendNotificationSync);
     auto more=run(.32f);
     editor->io.setToggleState(true,sendNotificationSync);
     check(std::abs(more-run(.32f))<.00001 && more>normal,"input and link");

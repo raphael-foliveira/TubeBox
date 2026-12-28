@@ -1,7 +1,8 @@
 from pathlib import Path
 import numpy as np, pedalboard as pb, sys
 old, new = (pb.load_plugin(str(Path(path).resolve())) for path in sys.argv[1:3])
-assert set(old.parameters)==set(new.parameters)
+extra=set(new.parameters)-set(old.parameters)
+assert set(old.parameters)<=set(new.parameters) and extra<={'zero_latency','hf_lift'}
 rng=np.random.default_rng(136)
 runs=0
 for sr in (44100,48000,88200,96000,176400,192000):
@@ -13,7 +14,14 @@ for sr in (44100,48000,88200,96000,176400,192000):
             for ch in (1,2):
                 for k,v in dict(pentode=.71 if ch==2 else .25,triode=.97 if ag else .36,input_db=.64,output_db=.42,oversampling=factor,balance_link=ag,input_output_link=ch-1,auto_gain=ag,bypass=0).items():
                     old.parameters[k].raw_value=v
+                if extra:
+                    new.parameters['zero_latency'].raw_value=1
+                    new.parameters['hf_lift'].raw_value=0
                 new.raw_state=old.raw_state
+                if extra:
+                    assert new.parameters['zero_latency'].raw_value==0
+                    assert new.parameters['hf_lift'].raw_value==1
+                assert new.reported_latency_samples==80
                 assert all(abs(new.parameters[k].raw_value-par.raw_value)<1e-6 for k,par in old.parameters.items())
                 a,b=(q(x[:ch].copy(),sr,buffer_size=127 if ag else 512,reset=True) for q in (old,new))
                 assert np.isfinite(b).all() and a.tobytes()==b.tobytes(),(sr,factor,ag,ch,np.max(np.abs(a-b)))
