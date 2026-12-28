@@ -17,9 +17,9 @@ TubeBox is a two-stage saturation effect for mono and stereo tracks. Drive the P
 
 ## Reading the meters
 
-Each lamp shows how much its stage reshapes the signal. **SAT** measures the combined change against a parallel path with the same drive and interstage filters and both shapers set to unity. Changes from the two stages can partly cancel. The percentage is the RMS difference divided by the RMS reference level over 40 ms, with DC removed per channel.
+Each stage meter shows how much its stage reshapes the signal, with a percentage readout. **SATURATION** measures the combined change against a parallel path with the same drive and interstage filters and both shapers set to unity. Changes from the two stages can partly cancel. The percentage is the RMS difference divided by the RMS reference level over 40 ms, with DC removed per channel.
 
-Green indicates a change below 1%, amber starts at 1%, and coral starts at 5%. The measurement includes peak compression and changes to the fundamental, so it differs from THD. Check **OUT** for peak levels. The meters have no effect on audio.
+Green indicates a change below 1%, amber starts at 1%, and coral starts at 5%. The measurement includes peak compression and changes to the fundamental, so it differs from THD. Check **OUTPUT** for peak levels. The meters have no effect on audio.
 
 ## Build on Windows
 
