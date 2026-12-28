@@ -160,6 +160,14 @@ struct Editor final:AudioProcessorEditor,private Timer {
     bool linkedStages() const {
         return pentodePower.getToggleState() && triodePower.getToggleState();
     }
+    // Derive the displayed total after smoothing. A solo meter must follow
+    // its stage exactly, including switch events between two audio frames.
+    float overall(float combined) const {
+        if(linkedStages())return combined;
+        if(pentodePower.getToggleState())return sat[0];
+        if(triodePower.getToggleState())return sat[1];
+        return 0.f;
+    }
     void refreshStages(){
         bool pairedActive=linkedStages();
         if(!pairedActive)endPair();
@@ -171,7 +179,7 @@ struct Editor final:AudioProcessorEditor,private Timer {
             knobs[i+1].setAlpha(on?1.f:.44f);
             if(!on)sat[i]=0;
         }
-        if(!pentodePower.getToggleState()&&!triodePower.getToggleState())sat[2]=0;
+        sat[2]=overall(sat[2]);
         repaint();
     }
     void startPair(int i){
@@ -252,7 +260,7 @@ struct Editor final:AudioProcessorEditor,private Timer {
         satLabel.setText("SATURATION",dontSendNotification);
         satLabel.setFont(type(12,true));satLabel.setJustificationType(Justification::centredLeft);
         satLabel.setColour(Label::textColourId,muted);
-        satLabel.setTooltip("Combined RMS change from both waveshapers relative to a linear path. Green below 1%, amber from 1%, coral from 5%. Includes peak compression. This is not a THD measurement.");
+        satLabel.setTooltip("Shows the active stage alone, the combined RMS change with both stages on, or zero with both off. Includes peak compression. Green below 1%, amber from 1%, coral from 5%.");
         addAndMakeVisible(satLabel);
         displayed=processor.meterFrame.load(std::memory_order_acquire);
         for(auto& v:processor.peaks)v.store(0);
@@ -290,6 +298,8 @@ struct Editor final:AudioProcessorEditor,private Timer {
                 const bool active=j==0?p:j==1?t:p||t;
                 float next=bypassed||!active?0.f:jmax(v,sat[j]*(fresh?.68f:.56f));
                 if(next<.00031623f)next=0;
+                // The first two iterations have already updated the stage displays.
+                if(j==2)next=overall(next);
                 if(next!=sat[j]){
                     if(j==2)masterChanged=true;
                     else repaint(j==0?190:422,299,204,28);
@@ -380,7 +390,8 @@ struct Editor final:AudioProcessorEditor,private Timer {
             g.setColour(amount>j/34.f?col:track);
             g.fillRoundedRectangle(145.f+j*16.4f,395.f,14.3f,7.f,1.5f);
         }
-        label(sat[2]>0?String(100*sat[2],sat[2]<.1f?2:1)+"%":"--",712,387,72,22,14,sat[2]>0?lamp(sat[2]):muted,true,Justification::centredRight);
+        const bool linear=!pentodePower.getToggleState()&&!triodePower.getToggleState();
+        label(sat[2]>0?String(100*sat[2],sat[2]<.1f?2:1)+"%":(linear?"0.00%":"--"),712,387,72,22,14,sat[2]>0?lamp(sat[2]):muted,true,Justification::centredRight);
         label("OUTPUT",28,422,84,19,12,muted,true,Justification::centredLeft);
         for(int i=0;i<2;i++){
             int y=425+i*16;

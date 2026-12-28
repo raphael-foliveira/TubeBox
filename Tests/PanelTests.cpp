@@ -194,19 +194,29 @@ int main(){
     p.setValue(60,sendNotificationSync);t.setValue(65,sendNotificationSync);
     editor->autoGain.setToggleState(true,sendNotificationSync);
     auto normal=run(.32f);
+    check(editor->sat[2]==normal && normal!=editor->sat[0] && normal!=editor->sat[1],"combined reading");
     snapshot("TubeBox-active");
     editor->triodePower.setToggleState(false,sendNotificationSync);
+    check(editor->sat[2]==editor->sat[0],"immediate Pentode reading");
     run(.32f);
-    check(editor->sat[0]>0 && editor->sat[1]==0 && editor->sat[2]>0,"Pentode only");
+    check(editor->sat[0]>0 && editor->sat[1]==0 && editor->sat[2]==editor->sat[0],"Pentode only");
     snapshot("TubeBox-pentode");
+    for(int i=0;i<8;++i){
+        editor->timerCallback();
+        check(editor->sat[2]==editor->sat[0],"single-stage idle decay");
+    }
     editor->pentodePower.setToggleState(false,sendNotificationSync);
+    check(editor->sat[2]==0,"immediate zero when both stages are off");
     run(.32f);
     check(editor->sat[0]==0 && editor->sat[1]==0 && editor->sat[2]==0 && editor->meter[0]>-80,"linear meters");
+    snapshot("TubeBox-linear");
     editor->triodePower.setToggleState(true,sendNotificationSync);
     run(.32f);
-    check(editor->sat[0]==0 && editor->sat[1]>0 && editor->sat[2]>0,"Triode only");
+    check(editor->sat[0]==0 && editor->sat[1]>0 && editor->sat[2]==editor->sat[1],"Triode only");
+    snapshot("TubeBox-triode");
     editor->pentodePower.setToggleState(true,sendNotificationSync);
-    run(.32f);
+    const float restored=run(.32f);
+    check(editor->sat[2]==restored,"combined reading restored");
     auto before=editor->sat[2];
     proc->editorBeingDeleted(editor.get());editor.reset();
     run(.32f);

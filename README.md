@@ -46,7 +46,13 @@ Each instance saves both switches. HF Lift supports automation. Zero Latency is 
 
 ## Reading the meters
 
-Each stage meter shows how much its stage reshapes the signal, with a percentage readout. **SATURATION** measures the combined change against a parallel path with the same drive and interstage filters and both shapers set to unity. Changes from the two stages can partly cancel. The percentage is the RMS difference divided by the RMS reference level over 40 ms, with DC removed per channel.
+Each stage meter shows how much that tube reshapes the signal. **SATURATION** follows the power buttons.
+
+- **Both tubes on** — the meter compares the combined signal with a linear reference that uses the same drive and interstage filters. The two stages can partly cancel.
+- **One tube on** — the overall percentage mirrors the active tube exactly, including during meter decay.
+- **Both tubes off** — the overall meter reads **0.00%**. The output meters continue to show the filtered signal.
+
+The percentage is the RMS difference divided by the RMS reference level over 40 ms, with DC removed per channel.
 
 Green indicates a change below 1%, amber starts at 1%, and coral starts at 5%. The measurement includes peak compression and changes to the fundamental, so it differs from THD. Check **OUTPUT** for peak levels. Closing the editor suspends the meters. On reopening during playback, the saturation display allows about 320 ms for its reference and first complete measurement. The meters have no effect on audio.
 
