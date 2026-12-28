@@ -171,13 +171,37 @@ struct Engine {
         return factor==4?tick<4,metering>(x,c):factor==2?tick<2,metering>(x,c):tick<1,metering>(x,c);
     }
 };
+// Post-shaper, cut-only correction. No change to the drive spectrum,
+// nonlinear stages, meter taps or the anti-alias filters.
+struct Presence {
+    const float (*bank)[5]=nullptr;
+    double z[3][2]{};
+    void reset() noexcept {for(auto& section:z)section[0]=section[1]=0;}
+    void set(double sr) noexcept {
+        int s=0;
+        for(int j=1;j<6;++j)if(std::abs(sr-rates[j])<std::abs(sr-rates[s]))s=j;
+        bank=neutralEQ[s];
+    }
+    float process(float original,float amount) noexcept {
+        double x=original;
+        for(int k=0;k<3;++k){
+            auto b=bank[k];
+            double y=b[0]*x+z[k][0];
+            z[k][0]=b[1]*x-b[3]*y+z[k][1];
+            z[k][1]=b[2]*x-b[4]*y;
+            x=y;
+        }
+        return mix(original,float(x),amount);
+    }
+};
 struct Channel {
+    Presence eq;
     HP pre,extra,post;
     History<81> in,dry;
     Engine engine[2]; int current=0,remaining=0;
     double rate=48000;
     void prepare(double sr,int os) {
-        *this=Channel{}; rate=sr;
+        *this=Channel{}; rate=sr;eq.set(sr);
         pre.set(sr,.77487); extra.set(sr,.35573); post.set(sr,.77487);
         engine[0].setup(sr,os);
     }

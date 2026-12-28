@@ -16,7 +16,8 @@ public:
             std::make_unique<AudioParameterBool>(ParameterID{"iolink",1},"Input output link",false),
             std::make_unique<AudioParameterBool>(ParameterID{"autogain",1},"Auto gain",false),
             std::make_unique<AudioParameterBool>(ParameterID{"zero",1},"Zero latency",false,
-                AudioParameterBoolAttributes().withAutomatable(false)));
+                AudioParameterBoolAttributes().withAutomatable(false)),
+            std::make_unique<AudioParameterBool>(ParameterID{"hflift",1},"HF Lift",true));
         return l;
     }
     Tree params{*this,nullptr,"TubeBox",layout()};
@@ -41,7 +42,8 @@ public:
     std::atomic<float>* input=params.getRawParameterValue("input"), *io=params.getRawParameterValue("iolink"),
         *automatic=params.getRawParameterValue("autogain");
     std::atomic<float> autoReadout{0.f},linkReadout{0.f};
-    SmoothedValue<float> pa,tb,gain,wet,autoFade;
+    std::atomic<float>* lift=params.getRawParameterValue("hflift");
+    SmoothedValue<float> pa,tb,gain,wet,autoFade,neutral;
     SmoothedValue<float,ValueSmoothingTypes::Multiplicative> level,drive,linked;
     int ramp=2400, untilUpdate=0;
     std::atomic<float>* zero=params.getRawParameterValue("zero");
@@ -67,7 +69,7 @@ public:
         windowFrames=jmax(1,roundToInt(sr*.04));
         ramp=int(std::ceil(sr*.05));
         for(auto* v:{&pa,&tb,&gain})v->reset(ramp);
-        wet.reset(sr,.012);autoFade.reset(sr,.05);
+        neutral.reset(sr,.025);wet.reset(sr,.012);autoFade.reset(sr,.05);
         level.reset(sr,.025);drive.reset(sr,.025);linked.reset(sr,.025);
         starting=true;
     }
@@ -104,6 +106,10 @@ public:
         update(level,Decibels::decibelsToGain(trim->load()));
         update(drive,Decibels::decibelsToGain(inDb));
         update(linked,Decibels::decibelsToGain(io->load()>.5f?-inDb:0.f));
+        const float nextNeutral=lift->load()>.5f?0.f:1.f;
+        if(nextNeutral>0.f && neutral.getCurrentValue()==0.f && !starting)
+            for(auto& path:channels)path.eq.reset();
+        update(neutral,nextNeutral);
         update(wet,bypass?0.f:1.f);
         update(autoFade,automatic->load()>.5f?1.f:0.f);
         for(int ch=0;ch<count;++ch) {
@@ -131,11 +137,14 @@ public:
         for(int i=0;i<n;++i) {
             const tube::Controls c{pa.getNextValue(),tb.getNextValue(),gain.getNextValue()};
             const float w=wet.getNextValue(),out=level.getNextValue(),in=drive.getNextValue(),link=linked.getNextValue();
+            const float correction=neutral.getNextValue();
             float ref[2]{},y[2]{};
             for(int ch=0;ch<count;ch++){
                 float x=buf[ch][i];
                 ref[ch]=channels[ch].drySample(x);
-                y[ch]=channels[ch].process<monitor>(x*in,c)*link;
+                float shaped=channels[ch].process<monitor>(x*in,c);
+                if(correction>0.f)shaped=channels[ch].eq.process(shaped,correction);
+                y[ch]=shaped*link;
                 if constexpr(monitor)if(!bypass && !warming){
                     auto& path=channels[ch];
                     measured.add(ch,ref[ch]*in,path.engine[path.current].reading);
@@ -151,7 +160,14 @@ public:
                 }
             }
             const float amount=autoFade.getNextValue();
-            applied=amount>0.f?tube::mix(1.f,fixed.get(c,in,link),amount):1.f;
+            applied=1.f;
+            if(amount>0.f){
+                float compensation=fixed.get(c,in,link);
+                // Mean loss through the post-EQ on -18 dBFS pink noise is
+                // 0.187 dB. Apply the fixed trim only with Auto Gain enabled.
+                if(correction>0.f)compensation*=tube::mix(1.f,1.0217626f,correction);
+                applied=tube::mix(1.f,compensation,amount);
+            }
             for(int ch=0;ch<count;ch++){
                 float value=w==1.f?y[ch]*applied*out:tube::mix(ref[ch],y[ch]*applied*out,w);
                 buf[ch][i]=value;
@@ -181,10 +197,10 @@ public:
         auto xml=getXmlFromBinary(data,size);
         if(xml && xml->hasTagName("TubeBox")){
             auto state=ValueTree::fromXml(*xml);
-            for(auto key:{"input","balance","iolink","autogain","zero"}){
+            for(auto key:{"input","balance","iolink","autogain","zero","hflift"}){
                 if(!state.getChildWithProperty("id",key).isValid()){
                     ValueTree item("PARAM");item.setProperty("id",key,nullptr);
-                    item.setProperty("value",0.f,nullptr);state.addChild(item,-1,nullptr);
+                    item.setProperty("value",String(key)=="hflift"?1.f:0.f,nullptr);state.addChild(item,-1,nullptr);
                 }
             }
             params.replaceState(state);
