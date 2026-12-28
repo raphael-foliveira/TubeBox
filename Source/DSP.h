@@ -1,5 +1,6 @@
 #pragma once
 #include "Data.h"
+#include "Voicing.h"
 #include <cmath>
 #include <algorithm>
 #include <array>
@@ -124,19 +125,21 @@ struct Engine {
     ColourFilter linearBetween;
     HP linearMid;
     ColourFilter pre1,pre2,between,after;
+    bool live=false;
     int factor=4;
     HP mid;
     History<321> down;
     const float (*up)[81]=nullptr; const float *lp=nullptr;
     void setup(double sr,int os) {
-        factor=1<<os;
+        live=os<0;
+        factor=live?1:1<<os;
         int s=0;
         for(int j=1;j<6;j++) if(std::abs(sr-rates[j])<std::abs(sr-rates[s]))s=j;
         mid.set(sr*factor,1.76867);
         linearMid.set(sr*factor,1.76867);linearBetween.set(sr*factor,0);
         pre1.set(sr*factor,0);pre2.set(sr*factor,1);
         between.set(sr*factor,0);after.set(sr*factor,1);
-        up=os==2?up4[s]:os==1?up2[s]:up1[s];
+        up=live?&minimumPhase[s]:os==2?up4[s]:os==1?up2[s]:up1[s];
         lp=os==2?down4:os==1?down2:down1;
     }
     template<int F,bool metering> float tick(const float* input,const Controls& c) noexcept {
@@ -151,7 +154,7 @@ struct Engine {
                 const float linear=linearBetween.tick<false>(linearMid.run(x1))*c.b;
                 if(!ph)reading={x1,y1,x2,y2,linear};
             }
-            if constexpr(F==1)out=down.put(y)[280];
+            if constexpr(F==1)out=live?y:down.put(y)[280];
             else {
                 auto ptr=down.put(y);
                 if(!ph)out=dot<F*80+1>(ptr+320-F*80,lp);
@@ -179,13 +182,22 @@ struct Channel {
         engine[0].setup(sr,os);
     }
     void setMode(int os) {
-        if(remaining || engine[current].factor==(1<<os)) return;
+        if(remaining)return;
+        auto& old=engine[current];
+        if(os<0?old.live:!old.live && old.factor==(1<<os))return;
         auto& next=engine[1-current];
         next=Engine{};
         next.setup(rate,os);
         next.mid.memory=engine[current].mid.memory;
         next.linearMid.memory=engine[current].linearMid.memory;
         remaining=336;
+    }
+    // Crossfade the dry tap in sync with the two wet paths on mode changes.
+    float drySample(float x) noexcept {
+        const float delayed=dry.put(x)[0];
+        float a=engine[current].live?x:delayed;
+        if(!remaining || engine[current].live==engine[1-current].live)return a;
+        return mix(a,engine[1-current].live?x:delayed,std::max(0.f,1.f-remaining/256.f));
     }
     template<bool metering> float process(float x,const Controls& c) noexcept {
         auto buf=in.put(pre.run(extra.run(x)));

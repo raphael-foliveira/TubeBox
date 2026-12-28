@@ -2,7 +2,7 @@
 #include "AutoGain.h"
 using namespace juce;
 using Tree=AudioProcessorValueTreeState;
-class TubeBox final: public AudioProcessor {
+class TubeBox final: public AudioProcessor, private Tree::Listener {
 public:
     static Tree::ParameterLayout layout() {
         Tree::ParameterLayout l;
@@ -14,7 +14,9 @@ public:
             std::make_unique<AudioParameterFloat>(ParameterID{"input",1},"Input",NormalisableRange<float>(-24,24,.01f),0.f,AudioParameterFloatAttributes().withLabel("dB")),
             std::make_unique<AudioParameterBool>(ParameterID{"balance",1},"Balance link",false),
             std::make_unique<AudioParameterBool>(ParameterID{"iolink",1},"Input output link",false),
-            std::make_unique<AudioParameterBool>(ParameterID{"autogain",1},"Auto gain",false));
+            std::make_unique<AudioParameterBool>(ParameterID{"autogain",1},"Auto gain",false),
+            std::make_unique<AudioParameterBool>(ParameterID{"zero",1},"Zero latency",false,
+                AudioParameterBoolAttributes().withAutomatable(false)));
         return l;
     }
     Tree params{*this,nullptr,"TubeBox",layout()};
@@ -42,15 +44,25 @@ public:
     SmoothedValue<float> pa,tb,gain,wet,autoFade;
     SmoothedValue<float,ValueSmoothingTypes::Multiplicative> level,drive,linked;
     int ramp=2400, untilUpdate=0;
+    std::atomic<float>* zero=params.getRawParameterValue("zero");
+    // Only an explicit mode selection or state restore may change PDC.
+    // The VST3 wrapper dispatches the latency restart to the message thread.
+    void parameterChanged(const String&,float value) override {
+        setLatencySamples(value>.5f?0:tube::delay);
+    }
+    ~TubeBox() override {params.removeParameterListener("zero",this);}
     bool starting=true;
-    TubeBox():AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true).withOutput("Output",AudioChannelSet::stereo(),true)){setLatencySamples(tube::delay);}
+    TubeBox():AudioProcessor(BusesProperties().withInput("Input",AudioChannelSet::stereo(),true).withOutput("Output",AudioChannelSet::stereo(),true)){
+        params.addParameterListener("zero",this);
+        setLatencySamples(tube::delay);
+    }
     bool isBusesLayoutSupported(const BusesLayout& x) const override {
         auto in=x.getMainInputChannelSet();
         return in==x.getMainOutputChannelSet() && (in==AudioChannelSet::stereo()||in==AudioChannelSet::mono());
     }
     AudioProcessorParameter* getBypassParameter() const override {return params.getParameter("bypass");}
     void prepareToPlay(double sr,int block) override {
-        setLatencySamples(tube::delay);
+        setLatencySamples(zero->load()>.5f?0:tube::delay);
         ignoreUnused(block);
         windowFrames=jmax(1,roundToInt(sr*.04));
         ramp=int(std::ceil(sr*.05));
@@ -72,7 +84,7 @@ public:
         ScopedNoDenormals no;
         int count=jmin(2,audio.getNumChannels()),n=audio.getNumSamples();
         if(!count||!n)return;
-        const int mode=jlimit(0,2,roundToInt(os->load()));
+        const int mode=zero->load()>.5f?-1:jlimit(0,2,roundToInt(os->load()));
         auto target=tube::parameters(p->load(),t->load());
         auto update=[this](auto& v,float x){if(starting)v.setCurrentAndTargetValue(x);else v.setTargetValue(x);};
         if constexpr(monitor){
@@ -122,7 +134,7 @@ public:
             float ref[2]{},y[2]{};
             for(int ch=0;ch<count;ch++){
                 float x=buf[ch][i];
-                ref[ch]=channels[ch].dry.put(x)[0];
+                ref[ch]=channels[ch].drySample(x);
                 y[ch]=channels[ch].process<monitor>(x*in,c)*link;
                 if constexpr(monitor)if(!bypass && !warming){
                     auto& path=channels[ch];
@@ -169,7 +181,7 @@ public:
         auto xml=getXmlFromBinary(data,size);
         if(xml && xml->hasTagName("TubeBox")){
             auto state=ValueTree::fromXml(*xml);
-            for(auto key:{"input","balance","iolink","autogain"}){
+            for(auto key:{"input","balance","iolink","autogain","zero"}){
                 if(!state.getChildWithProperty("id",key).isValid()){
                     ValueTree item("PARAM");item.setProperty("id",key,nullptr);
                     item.setProperty("value",0.f,nullptr);state.addChild(item,-1,nullptr);

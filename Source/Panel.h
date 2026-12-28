@@ -118,10 +118,10 @@ struct Editor final:AudioProcessorEditor,private Timer {
     Knob knobs[4];
     ResetControl<ComboBox> os;
     Label satLabel;
-    ResetControl<TextButton> bypass{"BYPASS"},balance{"BALANCE"},io{"I/O LINK"},autoGain{"AUTO GAIN"};
+    ResetControl<TextButton> bypass{"BYPASS"},balance{"BALANCE"},io{"I/O LINK"},autoGain{"AUTO GAIN"},zero{"ZERO LATENCY"};
     std::unique_ptr<Tree::SliderAttachment> links[4];
     std::unique_ptr<Tree::ComboBoxAttachment> osLink;
-    std::unique_ptr<Tree::ButtonAttachment> btn[4];
+    std::unique_ptr<Tree::ButtonAttachment> btn[5];
     TooltipWindow tooltips{this,450};
     float meter[2]{-80,-80},sat[3]{};
     unsigned displayed=0;
@@ -183,9 +183,9 @@ struct Editor final:AudioProcessorEditor,private Timer {
         os.parameter=proc.params.getParameter("oversampling");
         addAndMakeVisible(os);os.setName("Oversampling");os.addItemList({"1x","2x","4x"},1);
         osLink=std::make_unique<Tree::ComboBoxAttachment>(proc.params,"oversampling",os);
-        ResetControl<TextButton>* bs[]={&bypass,&balance,&io,&autoGain};
-        const char* keys[]={"bypass","balance","iolink","autogain"};
-        for(int i=0;i<4;++i){
+        ResetControl<TextButton>* bs[]={&bypass,&balance,&io,&autoGain,&zero};
+        const char* keys[]={"bypass","balance","iolink","autogain","zero"};
+        for(int i=0;i<5;++i){
             auto& b=*bs[i];b.parameter=proc.params.getParameter(keys[i]);addAndMakeVisible(b);b.setClickingTogglesState(true);
             b.setColour(TextButton::buttonColourId,surface);
             b.setColour(TextButton::buttonOnColourId,i==0?copper:(i==1?gold:mint));
@@ -193,6 +193,9 @@ struct Editor final:AudioProcessorEditor,private Timer {
             b.setColour(TextButton::textColourOnId,base);
             btn[i]=std::make_unique<Tree::ButtonAttachment>(proc.params,keys[i],b);
         }
+        zero.setTooltip("Minimum-phase 1x monitoring with no added delay. Change with transport stopped so the host can realign tracks.");
+        zero.onStateChange=[this]{os.setEnabled(!zero.getToggleState());};
+        os.setEnabled(!zero.getToggleState());
         balance.setTooltip("Turn either tube knob to move the other in the opposite direction. Use Auto Gain for level matching.");
         io.setTooltip("Apply the inverse of Input after the tubes. Output remains a separate trim.");
         autoGain.setTooltip("Fixed gain based on Input, Pentode and Triode. Calibrated at -18 dBFS RMS. No audio tracking.");
@@ -217,6 +220,7 @@ struct Editor final:AudioProcessorEditor,private Timer {
             knobs[i].setBounds(cx[i]-(trim?62:83),trim?132:116,trim?124:166,trim?143:180);
         }
         satLabel.setBounds(28,389,756,20);
+        zero.setBounds(357,20,121,29);
         os.setBounds(602,20,76,29);bypass.setBounds(688,20,108,29);
         io.setBounds(31,338,128,29);balance.setBounds(344,338,128,29);autoGain.setBounds(657,338,128,29);
     }
@@ -274,7 +278,7 @@ struct Editor final:AudioProcessorEditor,private Timer {
             g.setColour(i==4?mint:gold);g.fillRoundedRectangle(20.f+i*4.9f,32-hh*.5f,2.8f,hh,1.4f);
         }
         label("TubeBox",53,10,143,35,30,white,true,Justification::centredLeft);
-        label("DUNDASDSP  /  TWO-STAGE SATURATION",55,43,350,16,11,muted,true,Justification::centredLeft);
+        label("DUNDASDSP  /  1.4",55,43,181,16,11,muted,true,Justification::centredLeft);
         label("OVERSAMPLING",486,20,106,29,11,muted,true,Justification::centredRight);
         // Input and output are utility trims; the central modules carry the effect.
         card(20,76,150,296,mint);card(182,76,220,255,gold);
