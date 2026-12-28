@@ -20,6 +20,11 @@ public:
     Tree params{*this,nullptr,"TubeBox",layout()};
     std::atomic<float>* p=params.getRawParameterValue("pentode"), *t=params.getRawParameterValue("triode"),
         *trim=params.getRawParameterValue("output"), *os=params.getRawParameterValue("oversampling"), *bp=params.getRawParameterValue("bypass");
+    // Only the editor consumes meters. Each new editor advances the epoch
+    // even if it was closed and reopened between successive audio blocks.
+    std::atomic<unsigned> meterEpoch{0};
+    unsigned activeEpoch=0;
+    int warming=0;
     std::atomic<float> peaks[2]{{0.f},{0.f}};
     tube::Channel channels[2];
     std::atomic<float> saturation[3]{{0.f},{0.f},{0.f}};
@@ -59,13 +64,26 @@ public:
     void processBlock(AudioBuffer<float>& audio,MidiBuffer&) override {render(audio,bp->load()>.5f);}
     void processBlockBypassed(AudioBuffer<float>& audio,MidiBuffer&) override {render(audio,true);}
     void render(AudioBuffer<float>& audio,bool bypass) {
+        const auto epoch=meterEpoch.load(std::memory_order_acquire);
+        if(epoch&1u)process<true>(audio,bypass,epoch);
+        else process<false>(audio,bypass,epoch);
+    }
+    template<bool monitor> void process(AudioBuffer<float>& audio,bool bypass,unsigned epoch) {
         ScopedNoDenormals no;
         int count=jmin(2,audio.getNumChannels()),n=audio.getNumSamples();
         if(!count||!n)return;
         const int mode=jlimit(0,2,roundToInt(os->load()));
         auto target=tube::parameters(p->load(),t->load());
         auto update=[this](auto& v,float x){if(starting)v.setCurrentAndTargetValue(x);else v.setTargetValue(x);};
-        if(starting||bypass)clearSaturation();
+        if constexpr(monitor){
+            if(starting||activeEpoch!=epoch){
+                clearSaturation();
+                for(auto& path:channels)for(auto& e:path.engine)e.resetMeter();
+                // Allow the 1.77 Hz reference high-pass to settle on reopen.
+                warming=starting?0:windowFrames*7;
+                activeEpoch=epoch;
+            }else if(bypass)clearSaturation();
+        }
         if(starting){
             untilUpdate=0;
             update(pa,target.a);update(tb,target.b);update(gain,target.g);
@@ -105,28 +123,34 @@ public:
             for(int ch=0;ch<count;ch++){
                 float x=buf[ch][i];
                 ref[ch]=channels[ch].dry.put(x)[0];
-                y[ch]=channels[ch].process(x*in,c)*link;
-                if(!bypass){
+                y[ch]=channels[ch].process<monitor>(x*in,c)*link;
+                if constexpr(monitor)if(!bypass && !warming){
                     auto& path=channels[ch];
                     measured.add(ch,ref[ch]*in,path.engine[path.current].reading);
                 }
             }
-            if(!bypass && ++measured.frames>=windowFrames){
-                for(int k=0;k<3;++k)
-                    saturation[k].store(measured.relative(k),std::memory_order_relaxed);
-                meterFrame.fetch_add(1,std::memory_order_release);
-                measured={};
+            if constexpr(monitor){
+                if(warming)--warming;
+                else if(!bypass && ++measured.frames>=windowFrames){
+                    for(int k=0;k<3;++k)
+                        saturation[k].store(measured.relative(k),std::memory_order_relaxed);
+                    meterFrame.fetch_add(1,std::memory_order_release);
+                    measured={};
+                }
             }
             const float amount=autoFade.getNextValue();
             applied=amount>0.f?tube::mix(1.f,fixed.get(c,in,link),amount):1.f;
             for(int ch=0;ch<count;ch++){
                 float value=w==1.f?y[ch]*applied*out:tube::mix(ref[ch],y[ch]*applied*out,w);
                 buf[ch][i]=value;
-                m[ch]=jmax(m[ch],std::abs(value));
+                if constexpr(monitor)m[ch]=jmax(m[ch],std::abs(value));
             }
         }
-        autoReadout.store(Decibels::gainToDecibels(applied));linkReadout.store(Decibels::gainToDecibels(linked.getCurrentValue()));
-        for(int ch=0;ch<2;ch++)peaks[ch].store(jmax(peaks[ch].load(),m[ch]));
+        if constexpr(monitor){
+            autoReadout.store(Decibels::gainToDecibels(applied));
+            linkReadout.store(Decibels::gainToDecibels(linked.getCurrentValue()));
+            for(int ch=0;ch<2;ch++)peaks[ch].store(jmax(peaks[ch].load(),m[ch]));
+        }
     }
     const String getName()const override{return "TubeBox";}
     bool acceptsMidi()const override{return false;}

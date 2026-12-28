@@ -139,7 +139,7 @@ struct Engine {
         up=os==2?up4[s]:os==1?up2[s]:up1[s];
         lp=os==2?down4:os==1?down2:down1;
     }
-    template<int F> float tick(const float* input,const Controls& c) noexcept {
+    template<int F,bool metering> float tick(const float* input,const Controls& c) noexcept {
         float out=0;
         for(int ph=0;ph<F;ph++) {
             float a=dot<81>(input,up[ph]);
@@ -147,8 +147,10 @@ struct Engine {
             const float x1=a*c.a,y1=stageOne(x1);
             const float x2=between.tick<false>(mid.run(y1))*c.b,y2=stageTwo(x2);
             float y=after.tick<false>(y2);
-            const float linear=linearBetween.tick<false>(linearMid.run(x1))*c.b;
-            if(!ph)reading={x1,y1,x2,y2,linear};
+            if constexpr(metering){
+                const float linear=linearBetween.tick<false>(linearMid.run(x1))*c.b;
+                if(!ph)reading={x1,y1,x2,y2,linear};
+            }
             if constexpr(F==1)out=down.put(y)[280];
             else {
                 auto ptr=down.put(y);
@@ -157,8 +159,13 @@ struct Engine {
         }
         return out;
     }
-    float run(const float* x,const Controls& c) noexcept {
-        return factor==4?tick<4>(x,c):factor==2?tick<2>(x,c):tick<1>(x,c);
+    void resetMeter() noexcept {
+        linearMid.memory=0;
+        for(auto& v:linearBetween.state)v=0;
+        reading={};
+    }
+    template<bool metering> float run(const float* x,const Controls& c) noexcept {
+        return factor==4?tick<4,metering>(x,c):factor==2?tick<2,metering>(x,c):tick<1,metering>(x,c);
     }
 };
 struct Channel {
@@ -180,11 +187,11 @@ struct Channel {
         next.linearMid.memory=engine[current].linearMid.memory;
         remaining=336;
     }
-    float process(float x,const Controls& c) noexcept {
+    template<bool metering> float process(float x,const Controls& c) noexcept {
         auto buf=in.put(pre.run(extra.run(x)));
-        float shaped=engine[current].run(buf,c);
+        float shaped=engine[current].run<metering>(buf,c);
         if(remaining) {
-            float second=engine[1-current].run(buf,c);
+            float second=engine[1-current].run<metering>(buf,c);
             shaped=mix(shaped,second,std::max(0.f,1.f-remaining/256.f));
             if(!--remaining)current=1-current;
         }

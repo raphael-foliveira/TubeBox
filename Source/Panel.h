@@ -205,9 +205,12 @@ struct Editor final:AudioProcessorEditor,private Timer {
         satLabel.setColour(Label::textColourId,muted);
         satLabel.setTooltip("Combined RMS change from both waveshapers relative to a linear path. Green below 1%, amber from 1%, coral from 5%. Includes peak compression. This is not a THD measurement.");
         addAndMakeVisible(satLabel);
+        displayed=processor.meterFrame.load(std::memory_order_acquire);
+        for(auto& v:processor.peaks)v.store(0);
+        processor.meterEpoch.fetch_add(1,std::memory_order_release);
         setSize(panelWidth,panelHeight);startTimerHz(30);
     }
-    ~Editor() override {stopTimer();endPair();setLookAndFeel(nullptr);}
+    ~Editor() override {stopTimer();processor.meterEpoch.fetch_add(1,std::memory_order_release);endPair();setLookAndFeel(nullptr);}
     void resized() override {
         for(int i=0;i<4;++i){
             const bool trim=i==0||i==3;
