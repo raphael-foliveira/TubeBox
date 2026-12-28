@@ -139,15 +139,14 @@ struct Editor final:AudioProcessorEditor,private Timer {
     ResetControl<ComboBox> os;
     Label satLabel;
     PowerButton pentodePower,triodePower;
-    ResetControl<TextButton> bypass{"BYPASS"},balance{"BALANCE"},io{"I/O LINK"},autoGain{"AUTO GAIN"},zero{"ZERO LATENCY"},lift{"HF LIFT"};
+    ResetControl<TextButton> bypass{"BYPASS"},balance{"BALANCE"},autoGain{"AUTO GAIN"},zero{"ZERO LATENCY"},lift{"HF LIFT"};
     std::unique_ptr<Tree::SliderAttachment> links[4];
     std::unique_ptr<Tree::ComboBoxAttachment> osLink;
-    std::unique_ptr<Tree::ButtonAttachment> btn[8];
+    std::unique_ptr<Tree::ButtonAttachment> btn[7];
     TooltipWindow tooltips{this,450};
     float meter[2]{-80,-80},sat[3]{};
     unsigned displayed=0;
-    bool lastBalance=false,lastIo=false,lastAuto=false;
-    float linkDb=0.f,autoDb=0.f;
+    bool lastBalance=false;
     int idle=0;
     const int cx[4]{95,292,524,721};
     bool adjusting=false;
@@ -229,9 +228,9 @@ struct Editor final:AudioProcessorEditor,private Timer {
         os.parameter=proc.params.getParameter("oversampling");
         addAndMakeVisible(os);os.setName("Oversampling");os.addItemList({"1x","2x","4x"},1);
         osLink=std::make_unique<Tree::ComboBoxAttachment>(proc.params,"oversampling",os);
-        ResetControl<TextButton>* bs[]={&bypass,&balance,&io,&autoGain,&zero,&lift,&pentodePower,&triodePower};
-        const char* keys[]={"bypass","balance","iolink","autogain","zero","hflift","pentodeOn","triodeOn"};
-        for(int i=0;i<8;++i){
+        ResetControl<TextButton>* bs[]={&bypass,&balance,&autoGain,&zero,&lift,&pentodePower,&triodePower};
+        const char* keys[]={"bypass","balance","autogain","zero","hflift","pentodeOn","triodeOn"};
+        for(int i=0;i<7;++i){
             auto& b=*bs[i];b.parameter=proc.params.getParameter(keys[i]);addAndMakeVisible(b);b.setClickingTogglesState(true);
             b.setColour(TextButton::buttonColourId,surface);
             b.setColour(TextButton::buttonOnColourId,i==0?copper:(i==1?gold:mint));
@@ -246,14 +245,12 @@ struct Editor final:AudioProcessorEditor,private Timer {
         triodePower.setTooltip("Enable or bypass Triode. Ctrl+click restores the stage.");
         pentodePower.onStateChange=triodePower.onStateChange=[this]{refreshStages();};
         refreshStages();
-        lift.setTooltip("On keeps the original presence boost. Off gently reduces upper mids after both stages, keeping the high-end roll-off.");
         zero.setTooltip("Minimum-phase 1x monitoring with no added delay. Change with transport stopped so the host can realign tracks.");
         zero.onStateChange=[this]{os.setEnabled(!zero.getToggleState());};
         os.setEnabled(!zero.getToggleState());
         balance.setTooltip("Move the tubes in opposite directions. Linking pauses while either stage is off.");
-        io.setTooltip("Apply the inverse of Input after the tubes. Output remains a separate trim.");
         autoGain.setTooltip("Fixed gain based on Input, Pentode and Triode. Calibrated at -18 dBFS RMS. No audio tracking.");
-        knobs[3].setTooltip("Final output trim after I/O Link and Auto Gain.");
+        knobs[3].setTooltip("Final output trim after Auto Gain.");
         knobs[0].setTooltip("Input gain before both stages. Ctrl+click resets to 0 dB.");
         knobs[1].setTooltip("Pentode drive. The stage meter shows how much this stage reshapes the signal. Ctrl+click resets to 50.");
         knobs[2].setTooltip("Triode drive. The stage meter shows how much this stage reshapes the signal. Ctrl+click resets to 50.");
@@ -271,14 +268,14 @@ struct Editor final:AudioProcessorEditor,private Timer {
     void resized() override {
         for(int i=0;i<4;++i){
             const bool trim=i==0||i==3;
-            knobs[i].setBounds(cx[i]-(trim?62:83),trim?132:116,trim?124:166,trim?143:180);
+            knobs[i].setBounds(cx[i]-(trim?62:83),trim?143:116,trim?124:166,trim?143:180);
         }
         satLabel.setBounds(28,389,756,20);
         pentodePower.setBounds(359,85,30,30);triodePower.setBounds(591,85,30,30);
-        lift.setBounds(249,20,98,29);
-        zero.setBounds(357,20,121,29);
-        os.setBounds(602,20,76,29);bypass.setBounds(688,20,108,29);
-        io.setBounds(31,338,128,29);balance.setBounds(344,338,128,29);autoGain.setBounds(657,338,128,29);
+        lift.setBounds(331,20,108,29);
+        zero.setBounds(451,20,128,29);
+        os.setBounds(710,20,86,29);
+        autoGain.setBounds(31,338,128,29);balance.setBounds(344,338,128,29);bypass.setBounds(657,338,128,29);
     }
     void timerCallback() override {
         bool masterChanged=false;
@@ -309,11 +306,6 @@ struct Editor final:AudioProcessorEditor,private Timer {
             displayed=frame;
         }
         if(masterChanged)repaint(20,381,776,82);
-        const bool linked=io.getToggleState(),automatic=autoGain.getToggleState();
-        const float link=processor.linkReadout.load(),gain=processor.autoReadout.load();
-        if(linked!=lastIo||(linked&&link!=linkDb))repaint(31,311,128,20);
-        if(automatic!=lastAuto||(automatic&&gain!=autoDb))repaint(657,311,128,20);
-        lastIo=linked;lastAuto=automatic;linkDb=link;autoDb=gain;
         if(balance.getToggleState()!=lastBalance){
             lastBalance=balance.getToggleState();
             repaint(252,337,84,30);repaint(480,337,84,30);
@@ -338,11 +330,11 @@ struct Editor final:AudioProcessorEditor,private Timer {
             g.setColour(i==4?mint:gold);g.fillRoundedRectangle(20.f+i*4.9f,32-hh*.5f,2.8f,hh,1.4f);
         }
         label("TubeBox",53,10,143,35,30,white,true,Justification::centredLeft);
-        label("DUNDASDSP  /  1.5",55,43,181,16,11,muted,true,Justification::centredLeft);
-        label("OVERSAMPLING",486,20,106,29,11,muted,true,Justification::centredRight);
+        label("DUNDASDSP  /  1.6",55,43,181,16,11,muted,true,Justification::centredLeft);
+        label("OVERSAMPLING",592,20,106,29,11,muted,true,Justification::centredRight);
         // Input and output are utility trims; the central modules carry the effect.
-        card(20,76,150,296,mint);card(182,76,220,255,gold);
-        card(414,76,220,255,copper);card(646,76,150,296,mint);
+        card(20,76,150,255,mint);card(182,76,220,255,gold);
+        card(414,76,220,255,copper);card(646,76,150,255,mint);
         label("INPUT",32,92,126,26,16,white);
         label("PENTODE",227,92,130,26,20,pentodePower.getToggleState()?white:muted);
         label("TRIODE",459,92,130,26,20,triodePower.getToggleState()?white:muted);
@@ -352,16 +344,10 @@ struct Editor final:AudioProcessorEditor,private Timer {
         for(int i=0;i<4;++i){
             const bool trim=i==0||i==3;
             const int dx=trim?58:78;
-            const int y=trim?233:253;
+            const int y=trim?244:253;
             label(trim?"-24":"0",cx[i]-dx,y,30,18,11,muted,false);
             label(trim?"+24":"100",cx[i]+dx-30,y,30,18,11,muted,false);
         }
-        auto read=[&](bool enabled,float val,int left){
-            String t=enabled?(val>=.05f?"+":String())+String(std::abs(val)<.05f?0.f:val,1)+" dB":String("Off");
-            label(t,left,311,128,20,14,enabled?mint:muted,true);
-        };
-        read(io.getToggleState(),linkDb,31);
-        read(autoGain.getToggleState(),autoDb,657);
         // The per-stage RMS-change meters use the same thresholds as SAT.
         auto stage=[&](int x,float v,bool on){
             if(!on){

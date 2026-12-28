@@ -1,6 +1,6 @@
 # TubeBox
 
-**DundasDSP · VST3 · 1.5.0**
+**DundasDSP · VST3 · 1.6.0**
 
 TubeBox is a two-stage saturation effect for mono and stereo tracks. Drive the Pentode and Triode independently, or use Balance to trade drive between them. Both channels use the same transfer curves.
 
@@ -9,6 +9,8 @@ TubeBox is a two-stage saturation effect for mono and stereo tracks. Drive the P
 [Download the Windows x64 VST3](https://github.com/raphael-foliveira/TubeBox/releases/latest)
 
 Close your audio host, extract the release ZIP and copy `TubeBox.vst3` to `C:\Program Files\Common Files\VST3\`. Keep a single copy in the host's scan paths. Reopen the host and rescan if needed.
+
+**Upgrading to 1.6** — I/O Link has been removed. If you used it, check the level of those instances and adjust Output manually. Saved Input, Output and Auto Gain settings are retained. Automation of the old link no longer applies.
 
 ## Listen to one tube at a time
 
@@ -23,7 +25,7 @@ Use the power button next to **Pentode** or **Triode**. An unlit button and a **
 
 ![Pentode active with Triode bypassed](docs/ui-preview/pentode.png)
 
-Both switches default to on, including in older projects. Ctrl+click either power button to turn its stage on. Automate **Pentode enabled** and **Triode enabled** independently. Each change fades over 25 ms. Use the main **BYPASS** button to hear the dry input.
+Both switches default to on, including in older projects. Ctrl+click either power button to turn its stage on. Automate **Pentode enabled** and **Triode enabled** independently. Each change fades over 25 ms. Use the **BYPASS** button below Output to hear the dry input.
 
 For a quick comparison, set both tubes to 35 and toggle them separately. The two stages can partially cancel each other's harmonics, so switching one off can increase distortion. See the [isolated stage measurements](docs/stages-1.5.md).
 
@@ -37,9 +39,9 @@ Each instance saves both switches. HF Lift supports automation. Zero Latency is 
 
 ## Try it on a loop
 
-1. Start with both tubes at 50 and turn on **I/O Link**. Raise **Input** to push both stages. The link applies the inverse input trim after the tubes.
+1. Start with both tubes at 50. Raise **Input** to push both stages.
 2. Enable **Balance** and move either tube knob. The other moves in the opposite direction until it reaches its limit.
-3. Enable **Auto Gain** to compare settings at approximately the same level. The correction comes from a table calibrated with pink noise at −18 dBFS RMS. It follows the controls, so loud and quiet passages get the same correction at a given setting.
+3. Enable **Auto Gain** below Input to compare settings at approximately the same level. The correction comes from a table calibrated with pink noise at −18 dBFS RMS. It follows the controls, so loud and quiet passages get the same correction at a given setting.
 4. Use **Output** for final level matching. Leave headroom for peaks above 0 dBFS.
 
 **Ctrl+click** resets just the selected control, even with Balance enabled. Double-click also resets a knob. Input and Output default to 0 dB, both tube controls to 50, and oversampling to 4×. HF Lift and both tube stages start on.

@@ -41,7 +41,7 @@ def routing():
                 for p, t, name in routes:
                     set_params(pentode_enabled=p, triode_enabled=t, pentode=.63, triode=.58,
                                oversampling=min(2,mode)/2, zero_latency=int(mode==3),
-                               input_db=.625, auto_gain=ag, input_output_link=ag, hf_lift=1-ag)
+                               input_db=.625, auto_gain=ag, hf_lift=1-ag)
                     state = plugin.raw_state
                     y = render(x, sr)
                     assert plugin.reported_latency_samples == (0 if mode==3 else 80)
@@ -68,7 +68,7 @@ def voicing():
     x = np.pad(.0005*np.sin(2*np.pi*40*np.expm1(t*k)/k), sr//2)
     bins = 2*np.array([100,1000,3000,5000,10000,15000,20000])
     original = np.fft.rfft(x)[bins]
-    set_params(input_db=.5, output_db=.5, input_output_link=0, auto_gain=0, pentode=.5, triode=.5)
+    set_params(input_db=.5, output_db=.5, auto_gain=0, pentode=.5, triode=.5)
     worst = 0.
     for mode in range(4):
         for lift in (0,1):
@@ -85,7 +85,7 @@ def voicing():
 
 
 def measure():
-    set_params(input_db=.5, output_db=.5, input_output_link=0, zero_latency=0, oversampling=1, hf_lift=1)
+    set_params(input_db=.5, output_db=.5, zero_latency=0, oversampling=1, hf_lift=1)
     sr, n = 48000, 24000
     sine = np.sin(2*np.pi*1000*np.arange(n)/sr)
     f = np.fft.rfftfreq(n, 1/sr)

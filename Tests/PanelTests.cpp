@@ -67,7 +67,7 @@ static void checkProcessor(){
                 set(*p,"oversampling",.5f*((block/13)%3));
                 set(*p,"pentodeOn",(block/14)%2);
                 set(*p,"triodeOn",(block/23)%2);
-                set(*p,"autogain",(block/17)%2);set(*p,"iolink",(block/26)%2);
+                set(*p,"autogain",(block/17)%2);
                 set(*p,"pentode",.4f+.1f*((block/16)%4));
                 set(*p,"input",.45f+.03f*((block/11)%5));
                 set(*p,"bypass",(block/27)%2);
@@ -126,12 +126,15 @@ int main(){
     auto& p=k[1];auto& t=k[2];
     // All real controls must fit the editor and not cover one another.
     Component* controls[]={&k[0],&k[1],&k[2],&k[3],&editor->os,&editor->bypass,
-                            &editor->io,&editor->balance,&editor->autoGain,&editor->zero,&editor->lift,&editor->pentodePower,&editor->triodePower,&editor->satLabel};
+                            &editor->balance,&editor->autoGain,&editor->zero,&editor->lift,&editor->pentodePower,&editor->triodePower,&editor->satLabel};
     for(size_t i=0;i<std::size(controls);++i){
         check(editor->getLocalBounds().contains(controls[i]->getBounds()),"control inside editor");
         for(size_t j=i+1;j<std::size(controls);++j)
             check(!controls[i]->getBounds().intersects(controls[j]->getBounds()),"control overlap");
     }
+    check(editor->lift.getTooltip().isEmpty(),"HF Lift has no tooltip");
+    check(!editor->autoGain.getTooltip().isEmpty(),"Auto Gain tooltip");
+    check(!proc->params.getParameter("iolink") && proc->params.getParameter("autogain"),"gain controls");
     snapshot("TubeBox-idle");
     editor->balance.setToggleState(true,sendNotificationSync);
     p.setValue(63,sendNotificationSync);
@@ -151,7 +154,7 @@ int main(){
     check(!p.isEnabled() && std::abs(p.getValue()-60)<.001,"parked Pentode stays put");
     click(editor->pentodePower);
     check(p.isEnabled() && proc->pentodeOn->load()==1 && proc->triodeOn->load()==1,"both Ctrl resets");
-    for(auto* sw:{&editor->balance,&editor->io,&editor->autoGain,&editor->bypass,&editor->zero}){
+    for(auto* sw:{&editor->balance,&editor->autoGain,&editor->bypass,&editor->zero}){
         sw->setToggleState(true,sendNotificationSync);click(*sw);
         check(!sw->getToggleState()&&sw->parameter->getValue()==0,"switch reset");
         click(*sw);check(!sw->getToggleState(),"switch remains off");
@@ -174,7 +177,7 @@ int main(){
         check(std::abs(s.getValue()-val)<.001,"text reset");
     }
     for(auto* q:proc->getParameters())check(std::abs(q->getValue()-q->getDefaultValue())<.0001,"default");
-    std::cout<<"Ctrl+click all thirteen controls, four value boxes and Balance isolation passed"<<std::endl;
+    std::cout<<"Ctrl+click all twelve controls, four value boxes and Balance isolation passed"<<std::endl;
     AudioBuffer<float> buf(2,480);MidiBuffer events;
     auto run=[&](float x){
         for(int i=0;i<100;++i){
@@ -232,8 +235,8 @@ int main(){
     check(std::abs(normal-run(.32f))<.00001,"trim and AG independence");
     editor->knobs[0].setValue(6,sendNotificationSync);
     auto more=run(.32f);
-    editor->io.setToggleState(true,sendNotificationSync);
-    check(std::abs(more-run(.32f))<.00001 && more>normal,"input and link");
+    editor->autoGain.setToggleState(true,sendNotificationSync);
+    check(std::abs(more-run(.32f))<.00001 && more>normal,"input drive and Auto Gain independence");
     check(run(0)==0 && editor->sat[0]==0 && editor->sat[1]==0 && editor->sat[2]==0,"silent stage and combined decay");
     run(.32f);
     editor->bypass.setToggleState(true,sendNotificationSync);

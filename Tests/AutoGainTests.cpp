@@ -13,27 +13,25 @@ int main(){
         for(int i=0;i<4096;++i){
             const auto c=tube::parameters(knob(rng),knob(rng));
             const float in=std::pow(10.f,db(rng)/20.f);
-            const float link=(i%2)?1.f:1.f/in;
-            const tube::AutoGainBlock settled(false,true,c,in,link);
+            const tube::AutoGainBlock settled(false,true,c,in);
             // Automation may move the Auto Gain fade while the drive
             // controls remain settled. Only the correction is cached.
             for(int n=0;n<16;++n){
                 const float amount=fade(rng);
-                check(tube::mix(1.f,settled.get(c,in,link),amount)
-                      ==tube::mix(1.f,tube::fixedGain(c,in,link),amount),
+                check(tube::mix(1.f,settled.get(c,in),amount)
+                      ==tube::mix(1.f,tube::fixedGain(c,in),amount),
                       "settled gain changed");
             }
-            const tube::AutoGainBlock changing(true,true,c,in,link);
+            const tube::AutoGainBlock changing(true,true,c,in);
             for(int n=0;n<16;++n){
                 const auto moving=tube::parameters(knob(rng),knob(rng));
                 const float movingIn=std::pow(10.f,db(rng)/20.f);
-                const float movingLink=(n%2)?1.f:1.f/movingIn;
-                check(changing.get(moving,movingIn,movingLink)
-                      ==tube::fixedGain(moving,movingIn,movingLink),
+                check(changing.get(moving,movingIn)
+                      ==tube::fixedGain(moving,movingIn),
                       "per-sample gain changed during ramp");
             }
-            const tube::AutoGainBlock disabled(false,false,c,in,link);
-            check(disabled.get(c,in,link)==1.f,"disabled gain");
+            const tube::AutoGainBlock disabled(false,false,c,in);
+            check(disabled.get(c,in)==1.f,"disabled gain");
         }
         std::cout<<"Settled and varying Auto Gain agree exactly with the sample-wise law\n";
         return 0;

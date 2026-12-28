@@ -19,7 +19,7 @@ inline float stageLoss(const float (&table)[297],float drive) noexcept {
     int i=std::min(295,int(pos));
     return mix(table[i],table[i+1],pos-i);
 }
-inline float fixedGain(Controls c,float in,float link) noexcept {
+inline float fixedGain(Controls c,float in) noexcept {
     const float a=c.a*in;
     const float p=c.pentodeWet,t=c.triodeWet;
     // Crossfade the relevant calibrations along the same ramps as the audio.
@@ -34,8 +34,7 @@ inline float fixedGain(Controls c,float in,float link) noexcept {
         }
         loss=blend(off,on,p);
     }
-    // Include the compensation already supplied by I/O Link.
-    return std::clamp(loss/std::max(a*c.b*c.g*link,1.e-10f),.00398107f,15.848932f);
+    return std::clamp(loss/std::max(a*c.b*c.g,1.e-10f),.00398107f,15.848932f);
 }
 
 // If the contributing controls have settled at the beginning of a block,
@@ -44,10 +43,10 @@ inline float fixedGain(Controls c,float in,float link) noexcept {
 struct AutoGainBlock {
     bool varying;
     float settled;
-    AutoGainBlock(bool changing,bool active,Controls target,float in,float link) noexcept
-        : varying(changing),settled(!changing && active?fixedGain(target,in,link):1.f) {}
-    float get(Controls c,float in,float link) const noexcept {
-        return varying?fixedGain(c,in,link):settled;
+    AutoGainBlock(bool changing,bool active,Controls target,float in) noexcept
+        : varying(changing),settled(!changing && active?fixedGain(target,in):1.f) {}
+    float get(Controls c,float in) const noexcept {
+        return varying?fixedGain(c,in):settled;
     }
 };
 }

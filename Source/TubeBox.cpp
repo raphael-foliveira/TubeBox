@@ -13,7 +13,6 @@ public:
             std::make_unique<AudioParameterBool>(ParameterID{"bypass",1},"Bypass",false),
             std::make_unique<AudioParameterFloat>(ParameterID{"input",1},"Input",NormalisableRange<float>(-24,24,.01f),0.f,AudioParameterFloatAttributes().withLabel("dB")),
             std::make_unique<AudioParameterBool>(ParameterID{"balance",1},"Balance link",false),
-            std::make_unique<AudioParameterBool>(ParameterID{"iolink",1},"Input output link",false),
             std::make_unique<AudioParameterBool>(ParameterID{"autogain",1},"Auto gain",false),
             std::make_unique<AudioParameterBool>(ParameterID{"zero",1},"Zero latency",false,
                 AudioParameterBoolAttributes().withAutomatable(false)),
@@ -41,15 +40,14 @@ public:
         for(auto& v:saturation)v.store(0.f,std::memory_order_relaxed);
         meterFrame.fetch_add(1,std::memory_order_release);
     }
-    std::atomic<float>* input=params.getRawParameterValue("input"), *io=params.getRawParameterValue("iolink"),
+    std::atomic<float>* input=params.getRawParameterValue("input"),
         *automatic=params.getRawParameterValue("autogain");
-    std::atomic<float> autoReadout{0.f},linkReadout{0.f};
     std::atomic<float>* lift=params.getRawParameterValue("hflift");
     std::atomic<float>* pentodeOn=params.getRawParameterValue("pentodeOn"),
                        *triodeOn=params.getRawParameterValue("triodeOn");
     SmoothedValue<float> pa,tb,gain,wet,autoFade,neutral;
     SmoothedValue<float> pentodeGain,triodeGain,pentodeMix,triodeMix;
-    SmoothedValue<float,ValueSmoothingTypes::Multiplicative> level,drive,linked;
+    SmoothedValue<float,ValueSmoothingTypes::Multiplicative> level,drive;
     int ramp=2400, untilUpdate=0;
     std::atomic<float>* zero=params.getRawParameterValue("zero");
     // Only an explicit mode selection or state restore may change PDC.
@@ -76,7 +74,7 @@ public:
         for(auto* v:{&pa,&tb,&gain,&pentodeGain,&triodeGain})v->reset(ramp);
         pentodeMix.reset(sr,.025);triodeMix.reset(sr,.025);
         neutral.reset(sr,.025);wet.reset(sr,.012);autoFade.reset(sr,.05);
-        level.reset(sr,.025);drive.reset(sr,.025);linked.reset(sr,.025);
+        level.reset(sr,.025);drive.reset(sr,.025);
         starting=true;
     }
     void reset() override {starting=true;}
@@ -119,7 +117,6 @@ public:
         float inDb=input->load();
         update(level,Decibels::decibelsToGain(trim->load()));
         update(drive,Decibels::decibelsToGain(inDb));
-        update(linked,Decibels::decibelsToGain(io->load()>.5f?-inDb:0.f));
         const float nextNeutral=lift->load()>.5f?0.f:1.f;
         if(nextNeutral>0.f && neutral.getCurrentValue()==0.f && !starting)
             for(auto& path:channels)path.eq.reset();
@@ -133,7 +130,6 @@ public:
         starting=false;
         float m[2]{};
         auto buf=audio.getArrayOfWritePointers();
-        float applied=1.f;
         // Match the block-quantised drive ramp without moving controls mid-block.
         if(untilUpdate<=0){
             int length=((ramp+n-1)/n)*n;
@@ -145,19 +141,19 @@ public:
         untilUpdate-=n;
         const tube::AutoGainBlock fixed(
             pa.isSmoothing()||tb.isSmoothing()||gain.isSmoothing()||
-                drive.isSmoothing()||linked.isSmoothing()||pentodeMix.isSmoothing()||
+                drive.isSmoothing()||pentodeMix.isSmoothing()||
                 triodeMix.isSmoothing()||pentodeGain.isSmoothing()||triodeGain.isSmoothing(),
             autoFade.getCurrentValue()>0.f||autoFade.getTargetValue()>0.f,
             tube::route({pa.getTargetValue(),tb.getTargetValue(),gain.getTargetValue()},
                         pentodeGain.getTargetValue(),triodeGain.getTargetValue(),
                         pentodeMix.getTargetValue(),triodeMix.getTargetValue()),
-            drive.getTargetValue(),linked.getTargetValue());
+            drive.getTargetValue());
         for(int i=0;i<n;++i) {
             auto smooth=[](float x){return x*x*(3.f-2.f*x);};
             const auto c=tube::route({pa.getNextValue(),tb.getNextValue(),gain.getNextValue()},
                 pentodeGain.getNextValue(),triodeGain.getNextValue(),
                 smooth(pentodeMix.getNextValue()),smooth(triodeMix.getNextValue()));
-            const float w=wet.getNextValue(),out=level.getNextValue(),in=drive.getNextValue(),link=linked.getNextValue();
+            const float w=wet.getNextValue(),out=level.getNextValue(),in=drive.getNextValue();
             const float correction=neutral.getNextValue();
             float ref[2]{},y[2]{};
             for(int ch=0;ch<count;ch++){
@@ -165,7 +161,7 @@ public:
                 ref[ch]=channels[ch].drySample(x);
                 float shaped=channels[ch].process<monitor>(x*in,c);
                 if(correction>0.f)shaped=channels[ch].eq.process(shaped,correction);
-                y[ch]=shaped*link;
+                y[ch]=shaped;
                 if constexpr(monitor)if(!bypass && !warming){
                     auto& path=channels[ch];
                     measured.add(ch,ref[ch]*in,path.engine[path.current].reading);
@@ -181,9 +177,9 @@ public:
                 }
             }
             const float amount=autoFade.getNextValue();
-            applied=1.f;
+            float applied=1.f;
             if(amount>0.f){
-                float compensation=fixed.get(c,in,link);
+                float compensation=fixed.get(c,in);
                 // Mean loss through the post-EQ on -18 dBFS pink noise is
                 // 0.187 dB. Apply the fixed trim only with Auto Gain enabled.
                 if(correction>0.f)compensation*=tube::mix(1.f,1.0217626f,correction);
@@ -196,8 +192,6 @@ public:
             }
         }
         if constexpr(monitor){
-            autoReadout.store(Decibels::gainToDecibels(applied));
-            linkReadout.store(Decibels::gainToDecibels(linked.getCurrentValue()));
             for(int ch=0;ch<2;ch++)peaks[ch].store(jmax(peaks[ch].load(),m[ch]));
         }
     }
@@ -218,7 +212,7 @@ public:
         auto xml=getXmlFromBinary(data,size);
         if(xml && xml->hasTagName("TubeBox")){
             auto state=ValueTree::fromXml(*xml);
-            for(auto key:{"input","balance","iolink","autogain","zero","hflift","pentodeOn","triodeOn"}){
+            for(auto key:{"input","balance","autogain","zero","hflift","pentodeOn","triodeOn"}){
                 if(!state.getChildWithProperty("id",key).isValid()){
                     ValueTree item("PARAM");item.setProperty("id",key,nullptr);
                     auto* param=params.getParameter(key);
@@ -226,6 +220,8 @@ public:
                     state.addChild(item,-1,nullptr);
                 }
             }
+            auto legacy=state.getChildWithProperty("id","iolink");
+            if(legacy.isValid())state.removeChild(legacy,nullptr);
             params.replaceState(state);
         }
     }

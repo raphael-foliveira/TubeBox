@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TubeBox VERSION 1.5.0 LANGUAGES C CXX)
+project(TubeBox VERSION 1.6.0 LANGUAGES C CXX)
 find_package(JUCE CONFIG REQUIRED)
 juce_add_plugin(TubeBox
     COMPANY_NAME "DundasDSP"
