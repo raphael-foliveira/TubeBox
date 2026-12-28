@@ -112,16 +112,37 @@ struct Knob final:ResetControl<Slider> {
     std::function<void()> changed;
     void valueChanged() override { if(changed)changed(); }
 };
+struct PowerButton final:ResetControl<TextButton> {
+    void paintButton(Graphics& g,bool over,bool down) override {
+        auto r=getLocalBounds().toFloat().reduced(2.f);
+        auto colour=getToggleState()?findColour(buttonOnColourId):muted;
+        if(over||down)colour=colour.brighter(.28f);
+        const auto centre=r.getCentre();
+        g.setColour(well);g.fillEllipse(r);
+        if(getToggleState()){
+            g.setColour(colour.withAlpha(down?.35f:.15f));g.fillEllipse(r);
+        }
+        g.setColour(hasKeyboardFocus(true)?white:getToggleState()||over?colour:line);
+        g.drawEllipse(r,1.f);
+        Path ring;
+        ring.addCentredArc(centre.x,centre.y+.6f,6.f,6.f,0,.72f,MathConstants<float>::twoPi-.72f,true);
+        ring.startNewSubPath(centre.x,centre.y-7.f);
+        ring.lineTo(centre.x,centre.y);
+        g.setColour(colour);
+        g.strokePath(ring,PathStrokeType(1.8f,PathStrokeType::curved,PathStrokeType::rounded));
+    }
+};
 struct Editor final:AudioProcessorEditor,private Timer {
     TubeBox& processor;
     Knobs look;
     Knob knobs[4];
     ResetControl<ComboBox> os;
     Label satLabel;
+    PowerButton pentodePower,triodePower;
     ResetControl<TextButton> bypass{"BYPASS"},balance{"BALANCE"},io{"I/O LINK"},autoGain{"AUTO GAIN"},zero{"ZERO LATENCY"},lift{"HF LIFT"};
     std::unique_ptr<Tree::SliderAttachment> links[4];
     std::unique_ptr<Tree::ComboBoxAttachment> osLink;
-    std::unique_ptr<Tree::ButtonAttachment> btn[6];
+    std::unique_ptr<Tree::ButtonAttachment> btn[8];
     TooltipWindow tooltips{this,450};
     float meter[2]{-80,-80},sat[3]{};
     unsigned displayed=0;
@@ -136,15 +157,32 @@ struct Editor final:AudioProcessorEditor,private Timer {
     void endPair(){
         if(paired){paired->endChangeGesture();paired=nullptr;}
     }
+    bool linkedStages() const {
+        return pentodePower.getToggleState() && triodePower.getToggleState();
+    }
+    void refreshStages(){
+        bool pairedActive=linkedStages();
+        if(!pairedActive)endPair();
+        balance.setEnabled(pairedActive);
+        balance.setAlpha(pairedActive?1.f:.44f);
+        for(int i=0;i<2;++i){
+            bool on=(i==0?pentodePower:triodePower).getToggleState();
+            knobs[i+1].setEnabled(on);
+            knobs[i+1].setAlpha(on?1.f:.44f);
+            if(!on)sat[i]=0;
+        }
+        if(!pentodePower.getToggleState()&&!triodePower.getToggleState())sat[2]=0;
+        repaint();
+    }
     void startPair(int i){
         endPair();
-        if(!balance.getToggleState())return;
+        if(!linkedStages() || !balance.getToggleState())return;
         fixedSum=float(knobs[1].getValue()+knobs[2].getValue());
         paired=param(3-i);
         paired->beginChangeGesture();
     }
     void edit(int i){
-        if(adjusting || !balance.getToggleState())return;
+        if(adjusting || !linkedStages() || !balance.getToggleState())return;
         float previous=param(i)->convertFrom0to1(param(i)->getValue());
         float now=float(knobs[i].getValue());
         // Host automation and state recall already updated the parameter.
@@ -183,9 +221,9 @@ struct Editor final:AudioProcessorEditor,private Timer {
         os.parameter=proc.params.getParameter("oversampling");
         addAndMakeVisible(os);os.setName("Oversampling");os.addItemList({"1x","2x","4x"},1);
         osLink=std::make_unique<Tree::ComboBoxAttachment>(proc.params,"oversampling",os);
-        ResetControl<TextButton>* bs[]={&bypass,&balance,&io,&autoGain,&zero,&lift};
-        const char* keys[]={"bypass","balance","iolink","autogain","zero","hflift"};
-        for(int i=0;i<6;++i){
+        ResetControl<TextButton>* bs[]={&bypass,&balance,&io,&autoGain,&zero,&lift,&pentodePower,&triodePower};
+        const char* keys[]={"bypass","balance","iolink","autogain","zero","hflift","pentodeOn","triodeOn"};
+        for(int i=0;i<8;++i){
             auto& b=*bs[i];b.parameter=proc.params.getParameter(keys[i]);addAndMakeVisible(b);b.setClickingTogglesState(true);
             b.setColour(TextButton::buttonColourId,surface);
             b.setColour(TextButton::buttonOnColourId,i==0?copper:(i==1?gold:mint));
@@ -193,11 +231,18 @@ struct Editor final:AudioProcessorEditor,private Timer {
             b.setColour(TextButton::textColourOnId,base);
             btn[i]=std::make_unique<Tree::ButtonAttachment>(proc.params,keys[i],b);
         }
+        pentodePower.setName("Pentode enabled");triodePower.setName("Triode enabled");
+        pentodePower.setColour(TextButton::buttonOnColourId,gold);
+        triodePower.setColour(TextButton::buttonOnColourId,copper);
+        pentodePower.setTooltip("Enable or bypass Pentode. Ctrl+click restores the stage.");
+        triodePower.setTooltip("Enable or bypass Triode. Ctrl+click restores the stage.");
+        pentodePower.onStateChange=triodePower.onStateChange=[this]{refreshStages();};
+        refreshStages();
         lift.setTooltip("On keeps the original presence boost. Off gently reduces upper mids after both stages, keeping the high-end roll-off.");
         zero.setTooltip("Minimum-phase 1x monitoring with no added delay. Change with transport stopped so the host can realign tracks.");
         zero.onStateChange=[this]{os.setEnabled(!zero.getToggleState());};
         os.setEnabled(!zero.getToggleState());
-        balance.setTooltip("Turn either tube knob to move the other in the opposite direction. Use Auto Gain for level matching.");
+        balance.setTooltip("Move the tubes in opposite directions. Linking pauses while either stage is off.");
         io.setTooltip("Apply the inverse of Input after the tubes. Output remains a separate trim.");
         autoGain.setTooltip("Fixed gain based on Input, Pentode and Triode. Calibrated at -18 dBFS RMS. No audio tracking.");
         knobs[3].setTooltip("Final output trim after I/O Link and Auto Gain.");
@@ -221,6 +266,7 @@ struct Editor final:AudioProcessorEditor,private Timer {
             knobs[i].setBounds(cx[i]-(trim?62:83),trim?132:116,trim?124:166,trim?143:180);
         }
         satLabel.setBounds(28,389,756,20);
+        pentodePower.setBounds(359,85,30,30);triodePower.setBounds(591,85,30,30);
         lift.setBounds(249,20,98,29);
         zero.setBounds(357,20,121,29);
         os.setBounds(602,20,76,29);bypass.setBounds(688,20,108,29);
@@ -240,7 +286,9 @@ struct Editor final:AudioProcessorEditor,private Timer {
         if(fresh||idle>3||bypassed){
             for(int j=0;j<3;++j){
                 const float v=fresh?processor.saturation[j].load(std::memory_order_relaxed):0.f;
-                float next=bypassed?0.f:jmax(v,sat[j]*(fresh?.68f:.56f));
+                const bool p=pentodePower.getToggleState(),t=triodePower.getToggleState();
+                const bool active=j==0?p:j==1?t:p||t;
+                float next=bypassed||!active?0.f:jmax(v,sat[j]*(fresh?.68f:.56f));
                 if(next<.00031623f)next=0;
                 if(next!=sat[j]){
                     if(j==2)masterChanged=true;
@@ -280,14 +328,14 @@ struct Editor final:AudioProcessorEditor,private Timer {
             g.setColour(i==4?mint:gold);g.fillRoundedRectangle(20.f+i*4.9f,32-hh*.5f,2.8f,hh,1.4f);
         }
         label("TubeBox",53,10,143,35,30,white,true,Justification::centredLeft);
-        label("DUNDASDSP  /  1.4",55,43,181,16,11,muted,true,Justification::centredLeft);
+        label("DUNDASDSP  /  1.5",55,43,181,16,11,muted,true,Justification::centredLeft);
         label("OVERSAMPLING",486,20,106,29,11,muted,true,Justification::centredRight);
         // Input and output are utility trims; the central modules carry the effect.
         card(20,76,150,296,mint);card(182,76,220,255,gold);
         card(414,76,220,255,copper);card(646,76,150,296,mint);
         label("INPUT",32,92,126,26,16,white);
-        label("PENTODE",194,92,196,26,20,white);
-        label("TRIODE",426,92,196,26,20,white);
+        label("PENTODE",227,92,130,26,20,pentodePower.getToggleState()?white:muted);
+        label("TRIODE",459,92,130,26,20,triodePower.getToggleState()?white:muted);
         label("OUTPUT",658,92,126,26,16,white);
         label("PRE TRIM",32,117,126,14,10,muted);
         label("POST TRIM",658,117,126,14,10,muted);
@@ -305,15 +353,20 @@ struct Editor final:AudioProcessorEditor,private Timer {
         read(io.getToggleState(),linkDb,31);
         read(autoGain.getToggleState(),autoDb,657);
         // The per-stage RMS-change meters use the same thresholds as SAT.
-        auto stage=[&](int x,float v){
+        auto stage=[&](int x,float v,bool on){
+            if(!on){
+                label("BYPASSED",x,299,110,18,11,muted,true,Justification::centredLeft);
+                g.setColour(track.withAlpha(.4f));g.fillRoundedRectangle(float(x),319,204,5,2.5f);
+                return;
+            }
             const auto col=v>0.f?lamp(v):muted;
             label("STAGE SAT",x,299,90,18,11,muted,true,Justification::centredLeft);
             label(v>0.f?String(100*v,v<.1f?2:1)+"%":"--",x+102,299,102,18,14,col,true,Justification::centredRight);
             g.setColour(track);g.fillRoundedRectangle(float(x),319,204,5,2.5f);
             if(v>0.f){g.setColour(col);g.fillRoundedRectangle(float(x),319,204*brightness(v),5,2.5f);}
         };
-        stage(190,sat[0]);stage(422,sat[1]);
-        const auto linkColour=balance.getToggleState()?gold:line;
+        stage(190,sat[0],pentodePower.getToggleState());stage(422,sat[1],triodePower.getToggleState());
+        const auto linkColour=linkedStages()&&balance.getToggleState()?gold:line;
         g.setColour(linkColour);g.drawLine(252,352,336,352,1.5f);g.drawLine(480,352,564,352,1.5f);
         g.drawLine(252,352,258,347,1.5f);g.drawLine(252,352,258,357,1.5f);
         g.drawLine(564,352,558,347,1.5f);g.drawLine(564,352,558,357,1.5f);

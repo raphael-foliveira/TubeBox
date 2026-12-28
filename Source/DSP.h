@@ -9,7 +9,20 @@ namespace tube {
 using namespace tbdata;
 constexpr int delay=80;
 inline float mix(float x,float y,float t) noexcept {return x+(y-x)*t;}
-struct Controls {float a,b,g;};
+// Exact endpoints preserve the existing two-stage render and eliminate all
+// dependence on a parked knob. Only transitions need the interpolation.
+inline float blend(float off,float on,float amount) noexcept {
+    return amount==1.f?on:amount==0.f?off:mix(off,on,amount);
+}
+struct Controls {
+    float a,b,g;
+    float pentodeWet=1.f,triodeWet=1.f;
+};
+inline Controls route(Controls both,float pGain,float tGain,float pWet,float tWet) noexcept {
+    if(pWet==1.f && tWet==1.f)return both;
+    const float g=blend(blend(1.f,tGain,tWet),blend(pGain,both.g,tWet),pWet);
+    return {blend(1.f,both.a,pWet),blend(1.f,both.b,tWet),g,pWet,tWet};
+}
 inline Controls parameters(float p,float t) {
     p=std::clamp(p,0.f,100.f); t=std::clamp(t,0.f,100.f);
     int i=std::min(99,int(p)), j=std::min(99,int(t));
@@ -147,8 +160,10 @@ struct Engine {
         for(int ph=0;ph<F;ph++) {
             float a=dot<81>(input,up[ph]);
             a=pre1.tick<true>(pre2.tick<true>(a));
-            const float x1=a*c.a,y1=stageOne(x1);
-            const float x2=between.tick<false>(mid.run(y1))*c.b,y2=stageTwo(x2);
+            const float x1=a*c.a;
+            const float y1=c.pentodeWet==0.f?x1:blend(x1,stageOne(x1),c.pentodeWet);
+            const float x2=between.tick<false>(mid.run(y1))*c.b;
+            const float y2=c.triodeWet==0.f?x2:blend(x2,stageTwo(x2),c.triodeWet);
             float y=after.tick<false>(y2);
             if constexpr(metering){
                 const float linear=linearBetween.tick<false>(linearMid.run(x1))*c.b;

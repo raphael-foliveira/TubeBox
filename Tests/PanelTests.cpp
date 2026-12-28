@@ -18,11 +18,17 @@ static void checkProcessor(){
         check(!a.params.getParameter("zero")->isAutomatable(),"PDC cannot be automated");
         check(a.params.getParameter("hflift")->isAutomatable(),"lift is automatable");
         set(a,"zero",1);set(a,"hflift",0);
+        set(a,"pentodeOn",0);set(a,"triodeOn",0);
+        check(*b.pentodeOn==1 && *b.triodeOn==1,"independent tube switches");
         check(a.getLatencySamples()==0 && b.getLatencySamples()==80 && *b.lift==1,"per-instance state");
         MemoryBlock saved;a.getStateInformation(saved);
         set(a,"zero",0);set(a,"hflift",1);
+        set(a,"pentodeOn",1);set(a,"triodeOn",1);
         a.setStateInformation(saved.getData(),int(saved.getSize()));
         check(a.getLatencySamples()==0 && *a.lift==0,"state recall");
+        check(*a.pentodeOn==0 && *a.triodeOn==0,"stage state recall");
+        for(auto id:{"pentodeOn","triodeOn"})
+            check(a.params.getParameter(id)->isAutomatable(),"stage automation");
         AudioBuffer<float> x(channels,512);
         for(int mode=0;mode<4;++mode){
             set(a,"zero",mode==3);set(a,"oversampling",std::min(mode,2)*.5f);
@@ -59,6 +65,8 @@ static void checkProcessor(){
                 set(*p,"zero",block>=70&&block<115);
                 set(*p,"hflift",(block/21)%2);
                 set(*p,"oversampling",.5f*((block/13)%3));
+                set(*p,"pentodeOn",(block/14)%2);
+                set(*p,"triodeOn",(block/23)%2);
                 set(*p,"autogain",(block/17)%2);set(*p,"iolink",(block/26)%2);
                 set(*p,"pentode",.4f+.1f*((block/16)%4));
                 set(*p,"input",.45f+.03f*((block/11)%5));
@@ -78,6 +86,8 @@ static void checkProcessor(){
     AudioBuffer<float> buf(2,480);
     float last=0,largest=0;
     for(int block=0;block<120;++block){
+        if(block%11==0)set(a,"pentodeOn",(block/11)%2);
+        if(block%13==0)set(a,"triodeOn",(block/13)%2);
         if(block%20==5)set(a,"zero",(block/20)%2);
         if(block%17==0)set(a,"hflift",(block/17)%2);
         for(int i=0;i<480;++i)for(int ch=0;ch<2;++ch)
@@ -116,7 +126,7 @@ int main(){
     auto& p=k[1];auto& t=k[2];
     // All real controls must fit the editor and not cover one another.
     Component* controls[]={&k[0],&k[1],&k[2],&k[3],&editor->os,&editor->bypass,
-                            &editor->io,&editor->balance,&editor->autoGain,&editor->zero,&editor->lift,&editor->satLabel};
+                            &editor->io,&editor->balance,&editor->autoGain,&editor->zero,&editor->lift,&editor->pentodePower,&editor->triodePower,&editor->satLabel};
     for(size_t i=0;i<std::size(controls);++i){
         check(editor->getLocalBounds().contains(controls[i]->getBounds()),"control inside editor");
         for(size_t j=i+1;j<std::size(controls);++j)
@@ -128,6 +138,19 @@ int main(){
     check(std::abs(t.getValue()-37)<.001,"paired edit");
     click(p);
     check(std::abs(p.getValue()-50)<.001 && std::abs(t.getValue()-37)<.001,"independent reset");
+    editor->triodePower.setToggleState(false,sendNotificationSync);
+    check(!t.isEnabled() && p.isEnabled() && !editor->balance.isEnabled(),"Balance paused");
+    p.setValue(61,sendNotificationSync);
+    check(std::abs(t.getValue()-37)<.001,"parked Triode stays put");
+    click(editor->triodePower);
+    check(t.isEnabled() && editor->balance.isEnabled() && editor->balance.getToggleState(),"Balance restored");
+    p.setValue(60,sendNotificationSync);
+    check(std::abs(t.getValue()-38)<.001,"link resumes without resetting the sum");
+    editor->pentodePower.setToggleState(false,sendNotificationSync);
+    t.setValue(51,sendNotificationSync);
+    check(!p.isEnabled() && std::abs(p.getValue()-60)<.001,"parked Pentode stays put");
+    click(editor->pentodePower);
+    check(p.isEnabled() && proc->pentodeOn->load()==1 && proc->triodeOn->load()==1,"both Ctrl resets");
     for(auto* sw:{&editor->balance,&editor->io,&editor->autoGain,&editor->bypass,&editor->zero}){
         sw->setToggleState(true,sendNotificationSync);click(*sw);
         check(!sw->getToggleState()&&sw->parameter->getValue()==0,"switch reset");
@@ -151,7 +174,7 @@ int main(){
         check(std::abs(s.getValue()-val)<.001,"text reset");
     }
     for(auto* q:proc->getParameters())check(std::abs(q->getValue()-q->getDefaultValue())<.0001,"default");
-    std::cout<<"Ctrl+click all eleven controls, four value boxes and Balance isolation passed"<<std::endl;
+    std::cout<<"Ctrl+click all thirteen controls, four value boxes and Balance isolation passed"<<std::endl;
     AudioBuffer<float> buf(2,480);MidiBuffer events;
     auto run=[&](float x){
         for(int i=0;i<100;++i){
@@ -172,6 +195,18 @@ int main(){
     editor->autoGain.setToggleState(true,sendNotificationSync);
     auto normal=run(.32f);
     snapshot("TubeBox-active");
+    editor->triodePower.setToggleState(false,sendNotificationSync);
+    run(.32f);
+    check(editor->sat[0]>0 && editor->sat[1]==0 && editor->sat[2]>0,"Pentode only");
+    snapshot("TubeBox-pentode");
+    editor->pentodePower.setToggleState(false,sendNotificationSync);
+    run(.32f);
+    check(editor->sat[0]==0 && editor->sat[1]==0 && editor->sat[2]==0 && editor->meter[0]>-80,"linear meters");
+    editor->triodePower.setToggleState(true,sendNotificationSync);
+    run(.32f);
+    check(editor->sat[0]==0 && editor->sat[1]>0 && editor->sat[2]>0,"Triode only");
+    editor->pentodePower.setToggleState(true,sendNotificationSync);
+    run(.32f);
     auto before=editor->sat[2];
     proc->editorBeingDeleted(editor.get());editor.reset();
     run(.32f);

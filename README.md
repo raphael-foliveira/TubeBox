@@ -1,6 +1,6 @@
 # TubeBox
 
-**DundasDSP · VST3 · 1.4.0**
+**DundasDSP · VST3 · 1.5.0**
 
 TubeBox is a two-stage saturation effect for mono and stereo tracks. Drive the Pentode and Triode independently, or use Balance to trade drive between them. Both channels use the same transfer curves.
 
@@ -9,6 +9,23 @@ TubeBox is a two-stage saturation effect for mono and stereo tracks. Drive the P
 [Download the Windows x64 VST3](https://github.com/raphael-foliveira/TubeBox/releases/latest)
 
 Close your audio host, extract the release ZIP and copy `TubeBox.vst3` to `C:\Program Files\Common Files\VST3\`. Keep a single copy in the host's scan paths. Reopen the host and rescan if needed.
+
+## Listen to one tube at a time
+
+Use the power button next to **Pentode** or **Triode**. An unlit button and a **BYPASSED** meter mark an inactive stage. Its knob keeps its value. **Balance** pauses when either tube is off and resumes at the current positions when both are back on.
+
+| Pentode | Triode | Signal path |
+| --- | --- | --- |
+| On | On | Original two-stage saturation |
+| On | Off | Pentode alone |
+| Off | On | Triode alone |
+| Off | Off | Linear filtering, HF Lift and gain controls |
+
+![Pentode active with Triode bypassed](docs/ui-preview/pentode.png)
+
+Both switches default to on, including in older projects. Ctrl+click either power button to turn its stage on. Automate **Pentode enabled** and **Triode enabled** independently. Each change fades over 25 ms. Use the main **BYPASS** button to hear the dry input.
+
+For a quick comparison, set both tubes to 35 and toggle them separately. The two stages can partially cancel each other's harmonics, so switching one off can increase distortion. See the [isolated stage measurements](docs/stages-1.5.md).
 
 ## Choose the voicing and latency
 
@@ -25,7 +42,7 @@ Each instance saves both switches. HF Lift supports automation. Zero Latency is 
 3. Enable **Auto Gain** to compare settings at approximately the same level. The correction comes from a table calibrated with pink noise at −18 dBFS RMS. It follows the controls, so loud and quiet passages get the same correction at a given setting.
 4. Use **Output** for final level matching. Leave headroom for peaks above 0 dBFS.
 
-**Ctrl+click** resets just the selected control, even with Balance enabled. Double-click also resets a knob. Input and Output default to 0 dB, both tube controls to 50, and oversampling to 4×. HF Lift is the only switch that starts on.
+**Ctrl+click** resets just the selected control, even with Balance enabled. Double-click also resets a knob. Input and Output default to 0 dB, both tube controls to 50, and oversampling to 4×. HF Lift and both tube stages start on.
 
 ## Reading the meters
 
@@ -53,9 +70,10 @@ See the [Windows test report](docs/validation-1.4.md) for frequency sweeps, dist
 
 - [DSP.h](Source/DSP.h) implements the two waveshapers, filtering, oversampling and saturation measurements. [Data.h](Source/Data.h) stores the curve and filter tables.
 - [TubeBox.cpp](Source/TubeBox.cpp) handles host parameters, saved state, smoothing and gain compensation. [Panel.h](Source/Panel.h) implements the editor.
-- [calibrate.py](Source/calibrate.py) regenerates the included Auto Gain table in `Source/FixedGain.h` using Python and NumPy. Normal builds use the checked-in table.
+- [calibrate.py](Source/calibrate.py) regenerates the Auto Gain tables in `Source/FixedGain.h` and `Source/StageGain.h` using Python and NumPy. Normal builds use the checked-in table.
 - [AutoGainTests.cpp](Tests/AutoGainTests.cpp) compares block-settled gain with sample-wise gain exactly and checks that changing controls are never cached. It can be built independently of JUCE: `g++ -std=c++17 -O3 Tests/AutoGainTests.cpp -o /tmp/TubeBoxAutoGainTests && /tmp/TubeBoxAutoGainTests` (Linux).
 - [PanelTests.cpp](Tests/PanelTests.cpp) exercises control resets, linking and meter behaviour in an offscreen editor.
-- [compare.py](Tests/compare.py) compares two VST3 builds with Python, NumPy and Pedalboard. Run `python Tests/compare.py <reference.vst3> <candidate.vst3>` to check state transfer, 72 mono and stereo renders across six sample rates, and bypass.
+- [compare.py](Tests/compare.py) compares two VST3 builds with Python, NumPy and Pedalboard. Run `python Tests/compare.py <reference.vst3> <candidate.vst3>` to check state transfer, mono and stereo renders across six sample rates, and bypass.
 - [measure.py](Tests/measure.py) measures sweeps, harmonics, intermodulation, alias components and Auto Gain with synthetic signals. Run `python Tests/measure.py <candidate.vst3> build/measure` with NumPy and Pedalboard.
 - [VoicingTests.cpp](Tests/VoicingTests.cpp) compares the filters with a direct base-rate prototype. [Benchmark.cpp](Tests/Benchmark.cpp) measures the full processor across eight stereo instances.
+- [stages.py](Tests/stages.py) checks independent stage routing, state recall and voicing. Run `python Tests/stages.py <candidate.vst3> build/stages.csv` to measure harmonics and Auto Gain.
