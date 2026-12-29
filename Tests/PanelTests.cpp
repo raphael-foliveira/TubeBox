@@ -102,9 +102,106 @@ static void checkProcessor(){
     check(largest<.009f,"mode switch discontinuity");
 }
 
+// Compare against a second instance kept continuously wet. Reconstruct
+// the original 12 ms bypass envelope independently of the processor.
+static void checkBypass(){
+    auto check=[](bool ok,const char* what){
+        if(!ok){std::cerr<<"FAIL "<<what<<std::endl;std::exit(1);}
+    };
+    MidiBuffer midi;
+    // Recalled, already bypassed with a visible editor. Verify a peak
+    // across a block boundary, then change latency while dry.
+    {
+        TubeBox p;
+        p.setPlayConfigDetails(2,2,48000,512);
+        auto* bypass=p.params.getParameter("bypass");
+        bypass->setValueNotifyingHost(1);
+        MemoryBlock saved;p.getStateInformation(saved);
+        bypass->setValueNotifyingHost(0);
+        p.setStateInformation(saved.getData(),int(saved.getSize()));
+        p.prepareToPlay(48000,512);
+        std::unique_ptr<AudioProcessorEditor> ui(p.createEditorIfNeeded());
+        AudioBuffer<float> audio(2,512);
+        audio.clear();audio.setSample(0,500,-.75f);
+        p.processBlock(audio,midi);
+        check(audio.getMagnitude(0,512)==0,"dry delay across blocks");
+        audio.clear();p.processBlock(audio,midi);
+        check(audio.getSample(0,68)==-.75f && p.peaks[0].exchange(0)==.75f,"dry peaks");
+        p.params.getParameter("zero")->setValueNotifyingHost(1);
+        audio.clear();p.processBlock(audio,midi);
+        audio.clear();audio.setSample(1,0,.25f);p.processBlock(audio,midi);
+        check(p.getLatencySamples()==0 && audio.getSample(1,0)==.25f && p.peaks[1].load()==.25f,
+              "live dry peaks");
+        p.editorBeingDeleted(ui.get());
+    }
+    for(int mode:{-1,0,1,2}){
+        double worst=0;
+        for(int sr:{44100,48000,88200,96000,176400,192000})for(int count:{1,2}){
+            TubeBox test,reference;
+            auto set=[](TubeBox& p,const char* id,float x){
+                p.params.getParameter(id)->setValueNotifyingHost(x);
+            };
+            for(auto* p:{&test,&reference}){
+                set(*p,"zero",mode<0);
+                set(*p,"oversampling",.5f*std::max(0,mode));
+                p->setPlayConfigDetails(count,count,sr,1024);
+                p->prepareToPlay(sr,1024);
+            }
+            const int delay=mode<0?0:80;
+            SmoothedValue<float> mix;
+            mix.reset(sr,.012);
+            mix.setCurrentAndTargetValue(1.f);
+            std::vector<float> signal[2];
+            for(int ch=0;ch<count;++ch)for(int i=0;i<sr/2+1024;++i){
+                const double phase=MathConstants<double>::twoPi*i/sr;
+                const double burst=(i%4093<450)?.31*std::sin(phase*9173):0.;
+                signal[ch].push_back(float(.4*std::sin(phase*(37+ch))+.15*std::sin(phase*317)+burst));
+            }
+            int pos=0;
+            for(int block=0;pos<sr/2;++block){
+                const int n=std::array<int,7>{1,31,127,64,512,17,1024}[block%7];
+                const bool dry=(pos>=sr/25 && pos<sr/4)||(pos>=sr/3 && pos<sr*2/5);
+                const bool host=pos>=sr/3 && dry;
+                for(auto* p:{&test,&reference}){
+                    set(*p,"pentode",pos>sr/10?.77f:.4f);
+                    set(*p,"input",pos>sr/8?.63f:.5f);
+                    set(*p,"hflift",pos<sr/8);
+                    set(*p,"triodeOn",pos<sr/8||pos>sr/5);
+                    set(*p,"autogain",pos>sr/6);
+                }
+                set(test,"bypass",dry&&!host);
+                mix.setTargetValue(dry?0.f:1.f);
+                AudioBuffer<float> x(count,n),wet(count,n);
+                for(int ch=0;ch<count;++ch)x.copyFrom(ch,0,signal[ch].data()+pos,n);
+                wet.makeCopyOf(x);
+                reference.processBlock(wet,midi);
+                if(host)test.processBlockBypassed(x,midi);
+                else test.processBlock(x,midi);
+                check(test.getLatencySamples()==delay,"bypass changed PDC");
+                for(int i=0;i<n;++i){
+                    const float w=mix.getNextValue();
+                    for(int ch=0;ch<count;++ch){
+                        const float raw=pos+i<delay?0:signal[ch][pos+i-delay];
+                        const float expected=tube::blend(raw,wet.getSample(ch,i),w);
+                        const float actual=x.getSample(ch,i);
+                        if(w==0)check(actual==raw,"dry null");
+                        const double error=std::abs(actual-expected);
+                        check(std::isfinite(error),"bypass transition");
+                        worst=std::max(worst,error);
+                    }
+                }
+                pos+=n;
+            }
+        }
+        std::cout<<"Mode "<<mode<<" peak bypass error vs continuous "<<worst<<std::endl;
+        check(worst<(mode<=0?1.e-7:2.e-5),"wet reactivation");
+    }
+}
+
 int main(){
     ScopedJuceInitialiser_GUI init;
     checkProcessor();
+    checkBypass();
     std::unique_ptr<TubeBox> proc(new TubeBox());
     proc->setPlayConfigDetails(2,2,48000,480);
     proc->prepareToPlay(48000,480);

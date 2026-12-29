@@ -139,6 +139,42 @@ public:
             untilUpdate=ramp;
         }
         untilUpdate-=n;
+        auto nextControls=[&]{
+            auto smooth=[](float x){return x*x*(3.f-2.f*x);};
+            return tube::route({pa.getNextValue(),tb.getNextValue(),gain.getNextValue()},
+                pentodeGain.getNextValue(),triodeGain.getNextValue(),
+                smooth(pentodeMix.getNextValue()),smooth(triodeMix.getNextValue()));
+        };
+        auto publishPeaks=[&]{
+            if constexpr(monitor)
+                for(int ch=0;ch<2;ch++)peaks[ch].store(jmax(peaks[ch].load(),m[ch]));
+        };
+        // Take the shortcut only for entirely dry blocks. The existing
+        // crossfade and every mode transition keep their sample timing.
+        if(bypass && !wet.isSmoothing()){
+            // Resume the meter-only reference with the same warm-up as
+            // reopening the editor. Output peaks remain live throughout.
+            if constexpr(monitor){
+                if(warming!=windowFrames*7)
+                    for(auto& path:channels)for(auto& e:path.engine)e.resetMeter();
+                warming=windowFrames*7;
+            }
+            for(int i=0;i<n;++i){
+                const auto c=nextControls();
+                const float in=drive.getNextValue(),correction=neutral.getNextValue();
+                level.getNextValue();autoFade.getNextValue();
+                for(int ch=0;ch<count;++ch){
+                    auto& path=channels[ch];
+                    const float x=buf[ch][i];
+                    buf[ch][i]=path.drySample(x);
+                    const float shaped=path.process<false,true>(x*in,c);
+                    if(correction>0.f)path.eq.process(shaped,correction);
+                    if constexpr(monitor)m[ch]=jmax(m[ch],std::abs(buf[ch][i]));
+                }
+            }
+            publishPeaks();
+            return;
+        }
         const tube::AutoGainBlock fixed(
             pa.isSmoothing()||tb.isSmoothing()||gain.isSmoothing()||
                 drive.isSmoothing()||pentodeMix.isSmoothing()||
@@ -149,10 +185,7 @@ public:
                         pentodeMix.getTargetValue(),triodeMix.getTargetValue()),
             drive.getTargetValue());
         for(int i=0;i<n;++i) {
-            auto smooth=[](float x){return x*x*(3.f-2.f*x);};
-            const auto c=tube::route({pa.getNextValue(),tb.getNextValue(),gain.getNextValue()},
-                pentodeGain.getNextValue(),triodeGain.getNextValue(),
-                smooth(pentodeMix.getNextValue()),smooth(triodeMix.getNextValue()));
+            const auto c=nextControls();
             const float w=wet.getNextValue(),out=level.getNextValue(),in=drive.getNextValue();
             const float correction=neutral.getNextValue();
             float ref[2]{},y[2]{};
@@ -191,9 +224,7 @@ public:
                 if constexpr(monitor)m[ch]=jmax(m[ch],std::abs(value));
             }
         }
-        if constexpr(monitor){
-            for(int ch=0;ch<2;ch++)peaks[ch].store(jmax(peaks[ch].load(),m[ch]));
-        }
+        publishPeaks();
     }
     const String getName()const override{return "TubeBox";}
     bool acceptsMidi()const override{return false;}

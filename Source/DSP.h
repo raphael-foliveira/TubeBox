@@ -155,7 +155,16 @@ struct Engine {
         up=live?&minimumPhase[s]:os==2?up4[s]:os==1?up2[s]:up1[s];
         lp=os==2?down4:os==1?down2:down1;
     }
-    template<int F,bool metering> float tick(const float* input,const Controls& c) noexcept {
+    // The muted path needs the low-frequency component for the 0.775 Hz
+    // post high-pass. A centred triangular average has the same DC gain
+    // and delay and zeros at each image of DC. Keep filling the actual
+    // decimator history so the first audible frame uses every original tap.
+    template<int F> static float trackDC(const float* history) noexcept {
+        const auto* p=history+320-40*F;
+        if constexpr(F==2)return .25f*(p[-1]+2.f*p[0]+p[1]);
+        else return .0625f*((p[-3]+p[3])+2.f*(p[-2]+p[2])+3.f*(p[-1]+p[1])+4.f*p[0]);
+    }
+    template<int F,bool metering,bool dryOnly> float tick(const float* input,const Controls& c) noexcept {
         float out=0;
         for(int ph=0;ph<F;ph++) {
             float a=dot<81>(input,up[ph]);
@@ -172,7 +181,10 @@ struct Engine {
             if constexpr(F==1)out=live?y:down.put(y)[280];
             else {
                 auto ptr=down.put(y);
-                if(!ph)out=dot<F*80+1>(ptr+320-F*80,lp);
+                if(!ph){
+                    if constexpr(dryOnly)out=trackDC<F>(ptr);
+                    else out=dot<F*80+1>(ptr+320-F*80,lp);
+                }
             }
         }
         return out;
@@ -182,8 +194,8 @@ struct Engine {
         for(auto& v:linearBetween.state)v=0;
         reading={};
     }
-    template<bool metering> float run(const float* x,const Controls& c) noexcept {
-        return factor==4?tick<4,metering>(x,c):factor==2?tick<2,metering>(x,c):tick<1,metering>(x,c);
+    template<bool metering,bool dryOnly=false> float run(const float* x,const Controls& c) noexcept {
+        return factor==4?tick<4,metering,dryOnly>(x,c):factor==2?tick<2,metering,dryOnly>(x,c):tick<1,metering,dryOnly>(x,c);
     }
 };
 // Post-shaper, cut-only correction. No change to the drive spectrum,
@@ -238,11 +250,11 @@ struct Channel {
         if(!remaining || engine[current].live==engine[1-current].live)return a;
         return mix(a,engine[1-current].live?x:delayed,std::max(0.f,1.f-remaining/256.f));
     }
-    template<bool metering> float process(float x,const Controls& c) noexcept {
+    template<bool metering,bool dryOnly=false> float process(float x,const Controls& c) noexcept {
         auto buf=in.put(pre.run(extra.run(x)));
-        float shaped=engine[current].run<metering>(buf,c);
+        float shaped=engine[current].run<metering,dryOnly>(buf,c);
         if(remaining) {
-            float second=engine[1-current].run<metering>(buf,c);
+            float second=engine[1-current].run<metering,dryOnly>(buf,c);
             shaped=mix(shaped,second,std::max(0.f,1.f-remaining/256.f));
             if(!--remaining)current=1-current;
         }

@@ -12,6 +12,7 @@ int main(int argc,char** argv){
     AudioBuffer<float> src(2,n),buf(2,n);
     for(int k=0;k<2;++k)for(int i=0;i<n;++i)src.setSample(k,i,noise(rng));
     MidiBuffer midi;
+    const bool bypass=argc>2 && std::string(argv[2])=="bypass";
     for(int mode=0;mode<4;++mode)for(int open=0;open<2;++open)for(int neutral=0;neutral<2;++neutral){
         std::vector<std::unique_ptr<TubeBox>> boxes;
         std::vector<std::unique_ptr<AudioProcessorEditor>> editors;
@@ -21,7 +22,7 @@ int main(int argc,char** argv){
                 if(auto* a=p.params.getParameter(key))a->setValueNotifyingHost(v);
             };
             set("oversampling",.5f*std::min(mode,2));set("autogain",1);
-            set("zero",mode==3);set("hflift",!neutral);
+            set("bypass",bypass);set("zero",mode==3);set("hflift",!neutral);
             p.setPlayConfigDetails(2,2,48000,n);p.prepareToPlay(48000,n);
             if(open)editors.emplace_back(p.createEditorIfNeeded());
         }
