@@ -330,7 +330,7 @@ struct Editor final:AudioProcessorEditor,private Timer {
             g.setColour(i==4?mint:gold);g.fillRoundedRectangle(20.f+i*4.9f,32-hh*.5f,2.8f,hh,1.4f);
         }
         label("TubeBox",53,10,143,35,30,white,true,Justification::centredLeft);
-        label("DUNDASDSP  /  1.6",55,43,181,16,11,muted,true,Justification::centredLeft);
+        label("DUNDASDSP  /  1.7",55,43,181,16,11,muted,true,Justification::centredLeft);
         label("OVERSAMPLING",592,20,106,29,11,muted,true,Justification::centredRight);
         // Input and output are utility trims; the central modules carry the effect.
         card(20,76,150,255,mint);card(182,76,220,255,gold);
