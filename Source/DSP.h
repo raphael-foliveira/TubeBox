@@ -5,6 +5,15 @@
 #include <algorithm>
 #include <array>
 
+// SSE2 is part of the x86-64 baseline, and only use it on other
+// architectures when the compiler explicitly targets it.
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+ #include <emmintrin.h>
+ #define TUBEBOX_HAS_SSE2_FIR 1
+#else
+ #define TUBEBOX_HAS_SSE2_FIR 0
+#endif
+
 namespace tube {
 using namespace tbdata;
 constexpr int delay=80;
@@ -67,13 +76,34 @@ template<int N> struct History {
         return data+pos;
     }
 };
-template<int N> inline float dot(const float* a,const float* b) noexcept {
+template<int N> inline float dotScalar(const float* a,const float* b) noexcept {
+    static_assert(N % 4 == 1, "FIR dot expects groups of four plus the final tap");
     float s0=0,s1=0,s2=0,s3=0;
     for(int i=0;i<N-1;i+=4){
         s0+=a[i]*b[i];s1+=a[i+1]*b[i+1];
         s2+=a[i+2]*b[i+2];s3+=a[i+3]*b[i+3];
     }
     return (s0+s1)+(s2+s3)+a[N-1]*b[N-1];
+}
+#if TUBEBOX_HAS_SSE2_FIR
+template<int N> inline float dotSse2(const float* a,const float* b) noexcept {
+    static_assert(N % 4 == 1, "FIR dot expects groups of four plus the final tap");
+    // Keep exactly the scalar lane accumulation and reduction order. The
+    // circular history and coefficient rows may start at any float alignment.
+    __m128 sum=_mm_setzero_ps();
+    for(int i=0;i<N-1;i+=4)
+        sum=_mm_add_ps(sum,_mm_mul_ps(_mm_loadu_ps(a+i),_mm_loadu_ps(b+i)));
+    alignas(16) float lane[4];
+    _mm_store_ps(lane,sum);
+    return (lane[0]+lane[1])+(lane[2]+lane[3])+a[N-1]*b[N-1];
+}
+#endif
+template<int N> inline float dot(const float* a,const float* b) noexcept {
+#if TUBEBOX_HAS_SSE2_FIR && !defined(TUBEBOX_FORCE_SCALAR_FIR)
+    return dotSse2<N>(a,b);
+#else
+    return dotScalar<N>(a,b);
+#endif
 }
 // Parallel first-order shelves. The inverse pair pre-emphasises the input
 // so the product remains flat for infinitesimal signals.

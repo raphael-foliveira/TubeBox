@@ -66,7 +66,7 @@ Set `JUCE_PREFIX` to the installation prefix that contains `lib/cmake/JUCE-8.0.8
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$env:JUCE_PREFIX" -DTUBEBOX_BUILD_TESTS=ON
-cmake --build build --config Release --target TubeBox_VST3 TubeBoxTests TubeBoxAutoGainTests TubeBoxVoicingTests
+cmake --build build --config Release --target TubeBox_VST3 TubeBoxTests TubeBoxAutoGainTests TubeBoxVoicingTests TubeBoxFirTests TubeBoxFirBench TubeBoxFirBenchScalar
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -83,5 +83,25 @@ See the [Windows test report](docs/validation-1.4.md) for frequency sweeps, dist
 - [PanelTests.cpp](Tests/PanelTests.cpp) exercises control resets, linking and meter behaviour in an offscreen editor.
 - [compare.py](Tests/compare.py) compares two VST3 builds with Python, NumPy and Pedalboard. Run `python Tests/compare.py <reference.vst3> <candidate.vst3>` to check state transfer, mono and stereo renders across six sample rates, and bypass.
 - [measure.py](Tests/measure.py) measures sweeps, harmonics, intermodulation, alias components and Auto Gain with synthetic signals. Run `python Tests/measure.py <candidate.vst3> build/measure` with NumPy and Pedalboard.
+- [FirTests.cpp](Tests/FirTests.cpp) compares the SSE2 FIR against the original scalar calculation bit for bit for every filter bank and four history alignments. [FirBenchmark.cpp](Tests/FirBenchmark.cpp) checks full stereo DSP render digests across six sample rates and four modes, and benchmarks the FIR paths without needing JUCE. The FIR uses SSE2 on supported compiler targets and retains the scalar implementation elsewhere.
 - [VoicingTests.cpp](Tests/VoicingTests.cpp) compares the filters with a direct base-rate prototype. [Benchmark.cpp](Tests/Benchmark.cpp) measures the full processor across eight stereo instances.
 - [stages.py](Tests/stages.py) checks independent stage routing, state recall and voicing. Run `python Tests/stages.py <candidate.vst3> build/stages.csv` to measure harmonics and Auto Gain.
+
+### Reproduce the FIR benchmark
+
+Use Release/optimized builds without fast-math. On Linux the standalone
+benchmark does not require JUCE:
+
+```sh
+g++ -std=c++17 -O3 Tests/FirBenchmark.cpp -o /tmp/tb-fir-simd
+g++ -std=c++17 -O3 -DTUBEBOX_FORCE_SCALAR_FIR Tests/FirBenchmark.cpp -o /tmp/tb-fir-scalar
+cmake -DSIMD=/tmp/tb-fir-simd -DSCALAR=/tmp/tb-fir-scalar -P Tests/CompareFirRenders.cmake
+/tmp/tb-fir-scalar
+/tmp/tb-fir-simd
+```
+
+The final two commands report one line per mode at 48 kHz, with seven
+timings (nanoseconds per stereo frame) followed by an output digest. Mode
+-1 is Zero Latency; modes 0, 1 and 2 are 1×, 2× and 4×. Alternate build order
+across runs. This isolates core DSP, not host or UI performance, and the
+scalar path remains available for non-SSE2 targets.

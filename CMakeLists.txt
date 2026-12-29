@@ -27,6 +27,19 @@ if(TUBEBOX_BUILD_TESTS)
     add_executable(TubeBoxAutoGainTests Tests/AutoGainTests.cpp)
     target_compile_features(TubeBoxAutoGainTests PRIVATE cxx_std_17)
     add_test(NAME TubeBoxAutoGain COMMAND TubeBoxAutoGainTests)
+    add_executable(TubeBoxFirTests Tests/FirTests.cpp)
+    target_compile_features(TubeBoxFirTests PRIVATE cxx_std_17)
+    add_test(NAME TubeBoxFir COMMAND TubeBoxFirTests)
+    add_executable(TubeBoxFirBench Tests/FirBenchmark.cpp)
+    target_compile_features(TubeBoxFirBench PRIVATE cxx_std_17)
+    add_executable(TubeBoxFirBenchScalar Tests/FirBenchmark.cpp)
+    target_compile_features(TubeBoxFirBenchScalar PRIVATE cxx_std_17)
+    target_compile_definitions(TubeBoxFirBenchScalar PRIVATE TUBEBOX_FORCE_SCALAR_FIR)
+    add_test(NAME TubeBoxFirRender
+        COMMAND ${CMAKE_COMMAND}
+        -DSIMD=$<TARGET_FILE:TubeBoxFirBench>
+        -DSCALAR=$<TARGET_FILE:TubeBoxFirBenchScalar>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CompareFirRenders.cmake)
     add_executable(TubeBoxTests Tests/PanelTests.cpp)
     target_compile_features(TubeBoxTests PRIVATE cxx_std_17)
     target_include_directories(TubeBoxTests PRIVATE "$<TARGET_PROPERTY:TubeBox,INCLUDE_DIRECTORIES>")
