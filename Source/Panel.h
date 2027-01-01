@@ -1,11 +1,12 @@
 #pragma once
 namespace panel {
-const Colour base(0xff141619),surface(0xff22252a),white(0xfff2ede4),muted(0xffb6b7b8),
-    line(0xff42454a),gold(0xffe8b574),copper(0xffe99b85),mint(0xff8ec9bf),
-    well(0xff111315),track(0xff34383d);
-constexpr int panelWidth=816,panelHeight=474;
-static Font type(float height,bool bold=false) {
-    return Font(FontOptions(height,bold?Font::bold:Font::plain));
+const Colour base(0xff0f131a),surface(0xff191f29),field(0xff222a36),line(0xff313c4b),
+    white(0xffeef4f9),dim(0xffa4b2c4),muted(0xff6e8095),mint(0xff60e8c4),
+    gold(0xffffb962),lilac(0xffba9dff),ice(0xff77bffc),salmon(0xffff827e),
+    well(0xff0b0f14),ivory(0xfffff0cb);
+constexpr int panelWidth=864,panelHeight=432;
+static Font type(float size,bool bold=false) {
+    return Font(FontOptions("Segoe UI",size,bold?Font::bold:Font::plain).withPointHeight(size));
 }
 // Control-click resets exactly one parameter through the host gesture API.
 // Suppress the rest of that click so it cannot toggle a switch or drag.
@@ -27,85 +28,105 @@ template<class Base> struct ResetControl:Base {
 inline Colour lamp(float level){
     if(level<.01f)return mint;
     if(level<.05f)return gold;
-    return Colour(0xffff7959);
+    return salmon;
 }
 inline float brightness(float level){
     return jlimit(0.f,1.f,(Decibels::gainToDecibels(level)+70.f)/70.f);
 }
+static void powerIcon(Graphics& g,float x,float y,float r,Colour colour){
+    Path p;
+    p.addCentredArc(x,y+.08f*r,r,r,0,.65f,MathConstants<float>::twoPi-.65f,true);
+    p.startNewSubPath(x,y-1.16f*r);p.lineTo(x,y-.1f*r);
+    g.setColour(colour);
+    g.strokePath(p,PathStrokeType(.29f*r,PathStrokeType::curved,PathStrokeType::rounded));
+}
+
 struct Knobs final:LookAndFeel_V4 {
-    Knobs(){
-        setColour(Slider::textBoxTextColourId,white);
-        setColour(Slider::textBoxBackgroundColourId,base);
-        setColour(Slider::textBoxOutlineColourId,Colours::transparentBlack);
-        setColour(ComboBox::backgroundColourId,well);
-        setColour(ComboBox::outlineColourId,line);
-        setColour(ComboBox::textColourId,white);
-        setColour(PopupMenu::backgroundColourId,surface);
-        setColour(PopupMenu::textColourId,white);
-    }
-    Font getComboBoxFont(ComboBox&) override {return type(16,true);}
     Label* createSliderTextBox(Slider& s) override {
         auto* l=new ResetControl<Label>();
         if(auto* k=dynamic_cast<ResetControl<Slider>*>(&s))l->parameter=k->parameter;
         l->setJustificationType(Justification::centred);
         l->setKeyboardType(TextInputTarget::decimalKeyboard);
-        l->setColour(Label::textColourId,white);
-        l->setColour(Label::backgroundColourId,well);
-        l->setColour(Label::outlineColourId,line);
+        l->setColour(Label::textColourId,s.findColour(Slider::rotarySliderFillColourId));
+        l->setColour(Label::backgroundColourId,Colours::transparentBlack);
+        l->setColour(Label::outlineColourId,Colours::transparentBlack);
         l->setColour(TextEditor::backgroundColourId,base);
         l->setColour(TextEditor::textColourId,white);
         l->setColour(TextEditor::highlightColourId,Colour(0xff486459));
-        l->setFont(type(16,true));return l;
+        l->setFont(type(15,true));return l;
     }
     void drawButtonBackground(Graphics& g,Button& b,const Colour&,bool over,bool down) override {
-        auto r=b.getLocalBounds().toFloat().reduced(.5f);
-        const bool active=b.getToggleState();
-        auto accent=b.findColour(TextButton::buttonOnColourId);
-        auto fill=active?well.interpolatedWith(accent,.18f):well;
-        if(over||down)fill=fill.brighter(down?.12f:.06f);
-        g.setColour(fill);g.fillRoundedRectangle(r,5);
-        g.setColour(active?accent:(b.hasKeyboardFocus(true)?white:line));g.drawRoundedRectangle(r,5,1);
-        g.setColour(active?accent:track);g.fillEllipse(10.f,r.getCentreY()-3,6,6);
+        const auto r=b.getLocalBounds().toFloat().reduced(1);
+        const bool on=b.getToggleState(),focus=b.hasKeyboardFocus(true);
+        if(b.getComponentID()=="bypass"){
+            const auto c=r.getCentre();
+            g.setColour(over?field:surface);g.fillEllipse(r.reduced(2));
+            g.setColour(focus?white:line);g.drawEllipse(r.reduced(2),1);
+            powerIcon(g,c.x,c.y,down?8.f:9.f,on?salmon:mint);
+            return;
+        }
+        if(b.getComponentID()=="zero"){
+            g.setColour(on?surface.interpolatedWith(mint,.12f):over?field:surface);
+            g.fillRoundedRectangle(r,4);
+            g.setColour(focus?white:on?mint.withAlpha(.6f):line);g.drawRoundedRectangle(r,4,1);
+            g.setColour(on?mint:field);g.fillEllipse(15,12,8,8);
+            g.setColour(on?mint:muted);g.drawEllipse(15,12,8,8,1);
+            return;
+        }
+        g.setColour(well);g.fillRoundedRectangle(r.expanded(1),4);
+        auto hi=on?Colour(0xff55412d):Colour(0xff363c46);
+        auto lo=on?Colour(0xff312720):Colour(0xff20262e);
+        if(over)hi=hi.brighter(.16f);
+        if(down)std::swap(hi,lo);
+        g.setGradientFill(ColourGradient(hi,0,0,lo,0,r.getBottom(),false));g.fillRoundedRectangle(r,3);
+        g.setColour(focus?white:on?Colour(0xff9a6c3c):Colour(0xff414955));g.drawRoundedRectangle(r,3,1);
+        g.setColour(on?Colour(0xff90663d):Colour(0xff585e65));
+        g.drawHorizontalLine(2,4,r.getRight()-3);
+        if(on){
+            g.setColour(gold);g.fillRoundedRectangle(r.getWidth()*.36f,r.getBottom()-3,r.getWidth()*.28f,2,1);
+        }
     }
     void drawButtonText(Graphics& g,TextButton& b,bool,bool) override {
-        g.setColour(b.getToggleState()?b.findColour(TextButton::buttonOnColourId):white);
-        g.setFont(type(12,true));
-        g.drawFittedText(b.getButtonText(),b.getLocalBounds().withTrimmedLeft(19).withTrimmedRight(5),
-                         Justification::centred,1);
+        if(b.getComponentID()=="bypass")return;
+        const bool zero=b.getComponentID()=="zero";
+        g.setColour(zero?(b.getToggleState()?mint:dim):(b.getToggleState()?Colour(0xffffd69c):Colour(0xffcdd2db)));
+        g.setFont(type(13,true));
+        g.drawText(b.getButtonText(),b.getLocalBounds().withTrimmedLeft(zero?17:0),Justification::centred);
     }
     void drawRotarySlider(Graphics& g,int x,int y,int w,int h,float pos,float start,float end,Slider& s) override {
-        auto accent=s.findColour(Slider::rotarySliderFillColourId);
-        const float cx=x+w*.5f,cy=y+h*.5f,r=jmin(w,h)*.5f-12;
+        const auto accent=s.findColour(Slider::rotarySliderFillColourId);
+        const float cx=x+w*.5f,cy=y+h*.5f,r=jmin(w,h)*.5f-7;
         const float angle=start+(end-start)*pos;
-        auto arc=[&](float a,float b,Colour col,float thickness,float radius){
+        auto disk=[&](float k){return Rectangle<float>(cx-k*r,cy-k*r,2*k*r,2*k*r);};
+        auto disc=[&](float k,uint32 hi,uint32 lo){
+            g.setGradientFill(ColourGradient(Colour(hi),cx-r*.4f,cy-r,Colour(lo),cx+r*.4f,cy+r,false));
+            g.fillEllipse(disk(k));
+        };
+        auto spoke=[&](float a,float from,float to,float width,Colour colour){
+            Point<float> d{std::sin(a),-std::cos(a)},c{cx,cy};
+            g.setColour(colour);g.drawLine(Line<float>(c+d*from,c+d*to),width);
+        };
+        auto arc=[&](float a,float b,Colour col,float thickness){
             if(std::abs(b-a)<.0001f)return;
-            Path path;path.addCentredArc(cx,cy,radius,radius,0,a,b,true);
+            Path path;path.addCentredArc(cx,cy,r*.98f,r*.98f,0,a,b,true);
             g.setColour(col);g.strokePath(path,PathStrokeType(thickness,PathStrokeType::curved,PathStrokeType::rounded));
         };
-        for(int j=0;j<=20;++j){
-            float a=start+(end-start)*j/20;
-            auto pt=[&](float radius){return Point<float>(cx+radius*std::sin(a),cy-radius*std::cos(a));};
-            g.setColour(j%5==0?muted:line);
-            g.drawLine(Line<float>(pt(r+5),pt(r+(j%5==0?10:7))),j%5==0?1.4f:1.f);
-        }
-        arc(start,end,well,5,r);
+        g.setColour(Colours::black.withAlpha(.48f));g.fillEllipse(disk(.96f).translated(0,r*.09f));
+        disc(.924f,0xff0b0c0e,0xff3e4041);
+        disc(.895f,0xff09090b,0xff030406);
+        disc(.838f,0xff5d5f62,0xff161719);
+        disc(.808f,0xff313337,0xff0a0b0d);
+        disc(.764f,0xff717375,0xff060708);
+        disc(.727f,0xff37393b,0xff18191b);
+        g.setColour(Colours::black.withAlpha(.42f));g.drawEllipse(disk(.655f),.9f);
+        g.setColour(white.withAlpha(.06f));g.drawEllipse(disk(.62f),.9f);
+        spoke(angle,r*.164f,r*.855f,.165f*r,Colour(0xff0b0c0e));
+        spoke(angle,r*.19f,r*.84f,.11f*r,ivory);
+        for(int j=0;j<=12;++j)spoke(start+(end-start)*j/12,r+1,r+4,1.2f,ivory);
+        arc(start,end,Colour(0xff454a4f),1.6f);
         float anchor=s.getMinimum()<0?(end+start)*.5f:start;
-        arc(jmin(anchor,angle),jmax(anchor,angle),accent,4,r);
-        float radius=r-9;
-        auto disk=[&](float k){return Rectangle<float>(cx-k,cy-k,2*k,2*k);};
-        g.setColour(Colours::black.withAlpha(.5f));g.fillEllipse(disk(radius+1).translated(0,3));
-        g.setGradientFill(ColourGradient(Colour(0xff686d72),cx,cy-radius,Colour(0xff101214),cx,cy+radius,false));
-        g.fillEllipse(disk(radius));
-        g.setGradientFill(ColourGradient(Colour(0xff41454a),cx,cy-radius,Colour(0xff202328),cx,cy+radius,false));
-        g.fillEllipse(disk(radius-2));
-        g.setColour(Colour(0xff15171a));g.drawEllipse(disk(radius-6),1.f);
-        g.setColour(Colour(0xff6c7278).withAlpha(.35f));g.drawEllipse(disk(radius-7),1.f);
-        g.setColour(accent);
-        g.drawLine(cx+std::sin(angle)*radius*.50f,cy-std::cos(angle)*radius*.50f,
-                   cx+std::sin(angle)*(radius-5),cy-std::cos(angle)*(radius-5),3.6f);
-        if(s.hasKeyboardFocus(true)){
-            g.setColour(white.withAlpha(.65f));g.drawEllipse(disk(radius+3),1.f);
-        }
+        arc(jmin(anchor,angle),jmax(anchor,angle),accent,1.32f+r*.035f);
+        if(s.hasKeyboardFocus(true)){g.setColour(dim);g.drawEllipse(disk(1.12f),1);}
     }
 };
 struct Knob final:ResetControl<Slider> {
@@ -114,41 +135,67 @@ struct Knob final:ResetControl<Slider> {
 };
 struct PowerButton final:ResetControl<TextButton> {
     void paintButton(Graphics& g,bool over,bool down) override {
-        auto r=getLocalBounds().toFloat().reduced(2.f);
-        auto colour=getToggleState()?findColour(buttonOnColourId):muted;
-        if(over||down)colour=colour.brighter(.28f);
-        const auto centre=r.getCentre();
-        g.setColour(well);g.fillEllipse(r);
-        if(getToggleState()){
-            g.setColour(colour.withAlpha(down?.35f:.15f));g.fillEllipse(r);
+        auto tint=getToggleState()?findColour(buttonOnColourId):muted;
+        if(over||hasKeyboardFocus(true)){
+            g.setColour(line);g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1),4,1);
         }
-        g.setColour(hasKeyboardFocus(true)?white:getToggleState()||over?colour:line);
-        g.drawEllipse(r,1.f);
-        Path ring;
-        ring.addCentredArc(centre.x,centre.y+.6f,6.f,6.f,0,.72f,MathConstants<float>::twoPi-.72f,true);
-        ring.startNewSubPath(centre.x,centre.y-7.f);
-        ring.lineTo(centre.x,centre.y);
-        g.setColour(colour);
-        g.strokePath(ring,PathStrokeType(1.8f,PathStrokeType::curved,PathStrokeType::rounded));
+        powerIcon(g,15,15,down?5.f:6.f,tint);
+        g.setFont(type(15,true));g.setColour(getToggleState()?white:dim);
+        g.drawText(getButtonText(),28,0,getWidth()-28,30,Justification::centredLeft);
     }
+};
+// The three keys share one existing choice parameter. Switching to zero
+// latency leaves the selected oversampling factor intact.
+struct RateKeys final:Component {
+    ResetControl<TextButton> keys[3];
+    std::unique_ptr<ParameterAttachment> link;
+    void attach(RangedAudioParameter& p){
+        for(int i=0;i<3;++i){
+            auto& k=keys[i];k.parameter=&p;
+            k.setButtonText(i==0?String("Off"):String(1<<i)+String::charToString(0xd7));
+            k.setName("Oversampling "+k.getButtonText());
+            k.onClick=[this,i]{link->setValueAsCompleteGesture(float(i));};
+            addAndMakeVisible(k);
+            k.setBounds(i*54,0,50,32);
+        }
+        link=std::make_unique<ParameterAttachment>(p,[this](float v){
+            for(int i=0;i<3;++i)keys[i].setToggleState(i==roundToInt(v),dontSendNotification);
+        });
+        link->sendInitialUpdate();
+    }
+    bool keyPressed(const KeyPress& key) override {
+        if(!isEnabled())return false;
+        const bool forward=key==KeyPress::rightKey || key==KeyPress::downKey;
+        if(!forward && key!=KeyPress::leftKey && key!=KeyPress::upKey)return false;
+        const int current=keys[0].getToggleState()?0:keys[1].getToggleState()?1:2;
+        auto& next=keys[jlimit(0,2,current+(forward?1:-1))];
+        next.onClick();
+        if(isShowing())next.grabKeyboardFocus();
+        return true;
+    }
+    void enable(bool enabled){setEnabled(enabled);setAlpha(enabled?1.f:.48f);}
+};
+struct Face final:Component {
+    std::function<void(Graphics&)> draw;
+    void paint(Graphics& g) override {draw(g);}
 };
 struct Editor final:AudioProcessorEditor,private Timer {
     TubeBox& processor;
     Knobs look;
+    Face face;
     Knob knobs[4];
-    ResetControl<ComboBox> os;
+    RateKeys os;
     Label satLabel;
     PowerButton pentodePower,triodePower;
-    ResetControl<TextButton> bypass{"BYPASS"},balance{"BALANCE"},autoGain{"AUTO GAIN"},zero{"ZERO LATENCY"},lift{"HF LIFT"};
+    ResetControl<TextButton> bypass{"Bypass"},balance{"Balance"},autoGain{"Auto Gain"},zero{"Zero Latency"},lift{"HF Lift"};
     std::unique_ptr<Tree::SliderAttachment> links[4];
-    std::unique_ptr<Tree::ComboBoxAttachment> osLink;
     std::unique_ptr<Tree::ButtonAttachment> btn[7];
     TooltipWindow tooltips{this,450};
     float meter[2]{-80,-80},sat[3]{};
     unsigned displayed=0;
     bool lastBalance=false;
     int idle=0;
-    const int cx[4]{95,292,524,721};
+    const int cx[4]{89,270,468,649};
     bool adjusting=false;
     RangedAudioParameter* paired=nullptr;
     float fixedSum=100;
@@ -204,16 +251,20 @@ struct Editor final:AudioProcessorEditor,private Timer {
     }
     explicit Editor(TubeBox& proc):AudioProcessorEditor(proc),processor(proc){
         setLookAndFeel(&look);
+        setOpaque(true);
+        face.draw=[this](Graphics& g){paintPanel(g);};
+        face.setSize(panelWidth,panelHeight);
+        addAndMakeVisible(face);
         const char* ids[]={"input","pentode","triode","output"};
         for(int i=0;i<4;i++){
             auto& s=knobs[i];
             bool trim=i==0||i==3;
             s.parameter=proc.params.getParameter(ids[i]);
-            addAndMakeVisible(s);
+            face.addAndMakeVisible(s);
             s.setName(ids[i]);s.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
             s.setRotaryParameters(3.927f,8.63938f,true);
-            s.setColour(Slider::rotarySliderFillColourId,trim?mint:(i==1?gold:copper));
-            s.setTextBoxStyle(Slider::TextBoxBelow,false,trim?86:98,26);
+            s.setColour(Slider::rotarySliderFillColourId,trim?mint:(i==1?gold:lilac));
+            s.setTextBoxStyle(Slider::TextBoxBelow,false,110,26);
             links[i]=std::make_unique<Tree::SliderAttachment>(proc.params,ids[i],s);
             s.setDoubleClickReturnValue(true,trim?0:50);
             s.textFromValueFunction=[trim](double x){return String(x,2)+(trim?" dB":"");};
@@ -225,58 +276,65 @@ struct Editor final:AudioProcessorEditor,private Timer {
                 s.changed=[this,i]{edit(i);};
             }
         }
-        os.parameter=proc.params.getParameter("oversampling");
-        addAndMakeVisible(os);os.setName("Oversampling");os.addItemList({"1x","2x","4x"},1);
-        osLink=std::make_unique<Tree::ComboBoxAttachment>(proc.params,"oversampling",os);
+        os.attach(*proc.params.getParameter("oversampling"));
+        face.addAndMakeVisible(os);
+        pentodePower.setButtonText("Pentode");
+        triodePower.setButtonText("Triode");
+        bypass.setTooltip("Bypass TubeBox. Mint means active, red means bypassed.");
         ResetControl<TextButton>* bs[]={&bypass,&balance,&autoGain,&zero,&lift,&pentodePower,&triodePower};
         const char* keys[]={"bypass","balance","autogain","zero","hflift","pentodeOn","triodeOn"};
         for(int i=0;i<7;++i){
-            auto& b=*bs[i];b.parameter=proc.params.getParameter(keys[i]);addAndMakeVisible(b);b.setClickingTogglesState(true);
-            b.setColour(TextButton::buttonColourId,surface);
-            b.setColour(TextButton::buttonOnColourId,i==0?copper:(i==1?gold:mint));
-            b.setColour(TextButton::textColourOffId,white);
-            b.setColour(TextButton::textColourOnId,base);
+            auto& b=*bs[i];
+            b.setName(b.getButtonText());b.setComponentID(keys[i]);
+            b.parameter=proc.params.getParameter(keys[i]);
+            face.addAndMakeVisible(b);b.setClickingTogglesState(true);
             btn[i]=std::make_unique<Tree::ButtonAttachment>(proc.params,keys[i],b);
         }
         pentodePower.setName("Pentode enabled");triodePower.setName("Triode enabled");
         pentodePower.setColour(TextButton::buttonOnColourId,gold);
-        triodePower.setColour(TextButton::buttonOnColourId,copper);
+        triodePower.setColour(TextButton::buttonOnColourId,lilac);
         pentodePower.setTooltip("Enable or bypass Pentode. Ctrl+click restores the stage.");
         triodePower.setTooltip("Enable or bypass Triode. Ctrl+click restores the stage.");
         pentodePower.onStateChange=triodePower.onStateChange=[this]{refreshStages();};
         refreshStages();
         zero.setTooltip("Minimum-phase 1x monitoring with no added delay. Change with transport stopped so the host can realign tracks.");
-        zero.onStateChange=[this]{os.setEnabled(!zero.getToggleState());};
-        os.setEnabled(!zero.getToggleState());
+        zero.onStateChange=[this]{os.enable(!zero.getToggleState());};
+        os.enable(!zero.getToggleState());
         balance.setTooltip("Move the tubes in opposite directions. Linking pauses while either stage is off.");
         autoGain.setTooltip("Fixed gain based on Input, Pentode and Triode. Calibrated at -18 dBFS RMS. No audio tracking.");
         knobs[3].setTooltip("Final output trim after Auto Gain.");
         knobs[0].setTooltip("Input gain before both stages. Ctrl+click resets to 0 dB.");
         knobs[1].setTooltip("Pentode drive. The stage meter shows how much this stage reshapes the signal. Ctrl+click resets to 50.");
         knobs[2].setTooltip("Triode drive. The stage meter shows how much this stage reshapes the signal. Ctrl+click resets to 50.");
-        satLabel.setText("SATURATION",dontSendNotification);
-        satLabel.setFont(type(12,true));satLabel.setJustificationType(Justification::centredLeft);
-        satLabel.setColour(Label::textColourId,muted);
+        satLabel.setText("Saturation",dontSendNotification);
+        satLabel.setFont(type(14,true));satLabel.setJustificationType(Justification::centredLeft);
+        satLabel.setColour(Label::textColourId,white);
         satLabel.setTooltip("Shows the active stage alone, the combined RMS change with both stages on, or zero with both off. Includes peak compression. Green below 1%, amber from 1%, coral from 5%.");
-        addAndMakeVisible(satLabel);
+        face.addAndMakeVisible(satLabel);
         displayed=processor.meterFrame.load(std::memory_order_acquire);
         for(auto& v:processor.peaks)v.store(0);
         processor.meterEpoch.fetch_add(1,std::memory_order_release);
-        setSize(panelWidth,panelHeight);startTimerHz(30);
+        for(int i=0;i<4;++i){
+            knobs[i].setBounds(cx[i]-64,117,128,137);
+        }
+        satLabel.setBounds(30,353,94,36);
+        pentodePower.setBounds(220,87,100,30);triodePower.setBounds(426,87,84,30);
+        zero.setBounds(560,20,146,32);
+        os.setBounds(376,20,158,32);bypass.setBounds(766,12,48,48);
+        autoGain.setBounds(33,287,112,30);balance.setBounds(313,287,112,30);lift.setBounds(593,287,112,30);
+        setResizable(true,true);
+        setResizeLimits(720,360,1728,864);
+        getConstrainer()->setFixedAspectRatio(double(panelWidth)/panelHeight);
+        setSize(panelWidth,panelHeight);
+        startTimerHz(30);
     }
     ~Editor() override {stopTimer();processor.meterEpoch.fetch_add(1,std::memory_order_release);endPair();setLookAndFeel(nullptr);}
     void resized() override {
-        for(int i=0;i<4;++i){
-            const bool trim=i==0||i==3;
-            knobs[i].setBounds(cx[i]-(trim?62:83),trim?143:116,trim?124:166,trim?143:180);
-        }
-        satLabel.setBounds(28,389,756,20);
-        pentodePower.setBounds(359,85,30,30);triodePower.setBounds(591,85,30,30);
-        lift.setBounds(331,20,108,29);
-        zero.setBounds(451,20,128,29);
-        os.setBounds(710,20,86,29);
-        autoGain.setBounds(31,338,128,29);balance.setBounds(344,338,128,29);bypass.setBounds(657,338,128,29);
+        const float scale=jmin(float(getWidth())/panelWidth,float(getHeight())/panelHeight);
+        if(scale>0)face.setTransform(AffineTransform::scale(scale).translated(
+            (getWidth()-panelWidth*scale)*.5f,(getHeight()-panelHeight*scale)*.5f));
     }
+    void paint(Graphics& g) override {g.fillAll(base);}
     void timerCallback() override {
         bool masterChanged=false;
         for(int i=0;i<2;i++){
@@ -299,97 +357,102 @@ struct Editor final:AudioProcessorEditor,private Timer {
                 if(j==2)next=overall(next);
                 if(next!=sat[j]){
                     if(j==2)masterChanged=true;
-                    else repaint(j==0?190:422,299,204,28);
+                    else face.repaint(j==0?182:380,252,176,33);
                     sat[j]=next;
                 }
             }
             displayed=frame;
         }
-        if(masterChanged)repaint(20,381,776,82);
+        if(masterChanged){
+            face.repaint(16,343,706,57);
+            face.repaint(732,80,116,320);
+        }
         if(balance.getToggleState()!=lastBalance){
             lastBalance=balance.getToggleState();
-            repaint(252,337,84,30);repaint(480,337,84,30);
+            face.repaint(190,287,358,30);
         }
     }
-    void paint(Graphics& g) override {
-        g.fillAll(base);
+    void paintPanel(Graphics& g){
         auto label=[&](String text,int x,int y,int w,int h,float size,Colour col,bool bold=true,Justification j=Justification::centred){
             g.setColour(col);g.setFont(type(size,bold));g.drawFittedText(text,x,y,w,h,j,1);
         };
         auto card=[&](int x,int y,int w,int h,Colour accent){
             Rectangle<float> r{float(x),float(y),float(w),float(h)};
-            g.setColour(Colours::black.withAlpha(.25f));g.fillRoundedRectangle(r.translated(0,2),8);
-            g.setGradientFill(ColourGradient(surface.brighter(.12f),0.f,float(y),surface,0.f,float(y+h),false));
-            g.fillRoundedRectangle(r,8);
+            g.setColour(surface);g.fillRoundedRectangle(r,8);
             g.setColour(line);g.drawRoundedRectangle(r,8,1);
-            g.setColour(accent);g.fillRoundedRectangle(float(x+13),float(y+11),24.f,3.f,1.5f);
+            g.setColour(accent);g.fillRoundedRectangle(r.getX()+12,r.getY()-1,r.getWidth()-24,2,1);
         };
-        // Quiet branding and a single, high-contrast system-control strip.
-        for(int i=0;i<5;i++){
-            float hh=(i==0||i==4?9:i==2?25:17);
-            g.setColour(i==4?mint:gold);g.fillRoundedRectangle(20.f+i*4.9f,32-hh*.5f,2.8f,hh,1.4f);
+        for(int i=0;i<3;++i){
+            float y=28.f+i*8;
+            Path wave;wave.startNewSubPath(21,y+3);wave.cubicTo(33,y-16,41,y+14,55,y-5);
+            g.setColour(mint.withAlpha(i==1?1.f:.68f));
+            g.strokePath(wave,PathStrokeType(3.3f,PathStrokeType::curved,PathStrokeType::rounded));
         }
-        label("TubeBox",53,10,143,35,30,white,true,Justification::centredLeft);
-        label("DUNDASDSP  /  1.7",55,43,181,16,11,muted,true,Justification::centredLeft);
-        label("OVERSAMPLING",592,20,106,29,11,muted,true,Justification::centredRight);
-        // Input and output are utility trims; the central modules carry the effect.
-        card(20,76,150,255,mint);card(182,76,220,255,gold);
-        card(414,76,220,255,copper);card(646,76,150,255,mint);
-        label("INPUT",32,92,126,26,16,white);
-        label("PENTODE",227,92,130,26,20,pentodePower.getToggleState()?white:muted);
-        label("TRIODE",459,92,130,26,20,triodePower.getToggleState()?white:muted);
-        label("OUTPUT",658,92,126,26,16,white);
-        label("PRE TRIM",32,117,126,14,10,muted);
-        label("POST TRIM",658,117,126,14,10,muted);
-        for(int i=0;i<4;++i){
-            const bool trim=i==0||i==3;
-            const int dx=trim?58:78;
-            const int y=trim?244:253;
-            label(trim?"-24":"0",cx[i]-dx,y,30,18,11,muted,false);
-            label(trim?"+24":"100",cx[i]+dx-30,y,30,18,11,muted,false);
-        }
-        // The per-stage RMS-change meters use the same thresholds as SAT.
-        auto stage=[&](int x,float v,bool on){
-            if(!on){
-                label("BYPASSED",x,299,110,18,11,muted,true,Justification::centredLeft);
-                g.setColour(track.withAlpha(.4f));g.fillRoundedRectangle(float(x),319,204,5,2.5f);
-                return;
+        label("TubeBox",68,7,140,33,22,white,true,Justification::centredLeft);
+        label("D U N D A S   D S P",69,37,140,20,10,dim,true,Justification::centredLeft);
+        label("OVERSAMPLING",248,20,116,32,11.5f,dim);
+        const bool p=pentodePower.getToggleState(),t=triodePower.getToggleState();
+        card(16,80,146,252,mint);card(172,80,394,252,p?gold:muted);
+        g.setColour(t?lilac:muted);g.fillRoundedRectangle(369,79,185,2,1);
+        g.setColour(line);g.drawVerticalLine(369,96,278);
+        card(576,80,146,252,mint);
+        label("Input",16,87,146,30,15,white);
+        label("Output",576,87,146,30,15,white);
+        auto percent=[](float v){return String(100*v,v<.1f?2:1)+"%";};
+        auto segments=[&](float x,float y,float width,float height,int n,float value,bool stage){
+            const float step=width/n,lit=brightness(value)*n;
+            for(int j=0;j<n;++j){
+                auto col=line;
+                if(j<lit)col=lamp(stage?value:Decibels::decibelsToGain(-70.f+70.f*(j+.5f)/n));
+                g.setColour(col);
+                g.fillRoundedRectangle(x+step*j,y,step-2,height,1);
             }
-            const auto col=v>0.f?lamp(v):muted;
-            label("STAGE SAT",x,299,90,18,11,muted,true,Justification::centredLeft);
-            label(v>0.f?String(100*v,v<.1f?2:1)+"%":"--",x+102,299,102,18,14,col,true,Justification::centredRight);
-            g.setColour(track);g.fillRoundedRectangle(float(x),319,204,5,2.5f);
-            if(v>0.f){g.setColour(col);g.fillRoundedRectangle(float(x),319,204*brightness(v),5,2.5f);}
         };
-        stage(190,sat[0],pentodePower.getToggleState());stage(422,sat[1],triodePower.getToggleState());
-        const auto linkColour=linkedStages()&&balance.getToggleState()?gold:line;
-        g.setColour(linkColour);g.drawLine(252,352,336,352,1.5f);g.drawLine(480,352,564,352,1.5f);
-        g.drawLine(252,352,258,347,1.5f);g.drawLine(252,352,258,357,1.5f);
-        g.drawLine(564,352,558,347,1.5f);g.drawLine(564,352,558,357,1.5f);
-        // Master meter well: no fake markings, explicit units and stereo channels.
-        g.setColour(well);g.fillRoundedRectangle(20,381,776,82,7);
-        g.setColour(line);g.drawRoundedRectangle(20,381,776,82,7,1);
-        float amount=brightness(sat[2]);
-        for(int j=0;j<34;j++){
-            float t=(j+.5f)/34.f;
-            auto col=lamp(Decibels::decibelsToGain(-70.f+70.f*t));
-            g.setColour(amount>j/34.f?col:track);
-            g.fillRoundedRectangle(145.f+j*16.4f,395.f,14.3f,7.f,1.5f);
+        for(int i=0;i<2;++i){
+            const bool on=i?t:p;
+            int x=cx[i+1]-80;
+            label(on?"Stage sat":"BYPASSED",x,255,90,18,11.5f,on?dim:muted,true,Justification::centredLeft);
+            if(on)label(sat[i]>0?percent(sat[i]):"--",x+90,255,70,18,12,sat[i]>0?lamp(sat[i]):dim,true,Justification::centredRight);
+            segments(float(x),275,162,5,27,on?sat[i]:0.f,true);
         }
-        const bool linear=!pentodePower.getToggleState()&&!triodePower.getToggleState();
-        label(sat[2]>0?String(100*sat[2],sat[2]<.1f?2:1)+"%":(linear?"0.00%":"--"),712,387,72,22,14,sat[2]>0?lamp(sat[2]):muted,true,Justification::centredRight);
-        label("OUTPUT",28,422,84,19,12,muted,true,Justification::centredLeft);
-        for(int i=0;i<2;i++){
-            int y=425+i*16;
-            label(i?"R":"L",119,y-5,20,18,11,muted);
-            for(int j=0;j<68;++j){
-                float db=(j-60)*.75f;
-                g.setColour(meter[i]>=db?(db>=0?copper:db>=-6?gold:mint):track);
-                g.fillRoundedRectangle(145.f+j*8.2f,float(y),6.5f,7.f,1);
+        g.setColour(linkedStages()&&balance.getToggleState()?gold:line);
+        for(int dir:{-1,1}){
+            int tip=369+dir*99;
+            g.drawLine(369+dir*64,302,tip,302,1.5f);
+            g.drawLine(tip,302,tip-dir*5,297,1.5f);g.drawLine(tip,302,tip-dir*5,307,1.5f);
+        }
+        card(16,343,706,57,ice);
+        segments(134,365,486,13,54,sat[2],false);
+        label(sat[2]>0?percent(sat[2]):(!p&&!t?"0.00%":"--"),625,354,80,34,16,sat[2]>0?lamp(sat[2]):dim,true,Justification::centredRight);
+
+        // One output rail with separate L/R readings from the existing peak taps.
+        g.setColour(well);g.fillRoundedRectangle(732,80,116,320,8);
+        g.setColour(line);g.drawRoundedRectangle(732,80,116,320,8,1);
+        label("OUTPUT",732,86,116,22,13,white);
+        constexpr float top=117.f,step=3.5f;
+        for(int db=6;db>=-60;db-=6){
+            int y=roundToInt(top+(6-db)*step);
+            auto ink=db>=0?salmon:db>=-6?gold:dim;
+            label(db>0?"+6":String(db),775,y-9,30,18,10.5f,ink);
+            g.setColour(ink);g.drawHorizontalLine(y,770,775);g.drawHorizontalLine(y,805,810);
+        }
+        for(int ch=0;ch<2;++ch){
+            float x=ch?815.f:745.f;
+            float v=meter[ch];
+            g.setColour(v>0?salmon:Colour(0xff352326));g.fillEllipse(x+6,94,8,8);
+            for(int j=0;j<66;++j){
+                const float y=top+(65-j)*step+.65f;
+                const bool lit=v>j-60;
+                auto col=j<48?Colour(0xffe1593f):j<60?Colour(0xfff4855a):Colour(0xffff4543);
+                g.setColour(lit?col:col.withAlpha(.16f));g.fillRect(x,y,20.f,step-1.3f);
+                if(lit){g.setColour(ivory.withAlpha(.38f));g.fillRect(x,y,20.f,.8f);}
             }
-            label(meter[i]<-60?"--":String(meter[i],1),711,y-6,40,19,13,meter[i]>0?copper:white,true,Justification::centredRight);
+            label(ch?"R":"L",int(x)-14,351,48,15,10.5f,dim);
+            label(v< -60?"--":String(v,1),int(x)-14,365,48,17,12,v>0?salmon:white);
         }
-        label("dBFS",754,424,31,21,11,muted,false);
+        label("dBFS",752,381,76,15,10.5f,dim);
+        label("Drag to adjust. Ctrl-click or double-click a knob to reset. Click a value to edit.",20,403,660,25,12,dim,false,Justification::centredLeft);
+        label("TubeBox   1.7.0",696,403,134,25,11.5f,muted,true,Justification::centredRight);
     }
 };
 }
