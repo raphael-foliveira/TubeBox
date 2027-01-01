@@ -27,13 +27,15 @@ Use the power button next to **Pentode** or **Triode**. An unlit button and a **
 
 ![Pentode active with Triode bypassed](docs/ui-preview/pentode.png)
 
-Both switches default to on, including in older projects. Ctrl+click either power button to turn its stage on. Automate **Pentode enabled** and **Triode enabled** independently. Each change fades over 25 ms. Use the **BYPASS** button below Output to hear the dry input.
+Both switches default to on, including in older projects. Ctrl+click either power button to turn its stage on. Automate **Pentode enabled** and **Triode enabled** independently. Each change fades over 25 ms. Use the power button at the top right to hear the dry input. Mint means active and red means bypassed.
 
 For a quick comparison, set both tubes to 35 and toggle them separately. The two stages can partially cancel each other's harmonics, so switching one off can increase distortion. See the [isolated stage measurements](docs/stages-1.5.md).
 
 ## Choose the voicing and latency
 
-**HF Lift** starts on. Switch it off when stacking TubeBox across several buses to reduce the presence lift around 5–6 kHz. The correction runs after saturation and retains the high-frequency roll-off. Changes fade over 25 ms. Auto Gain adds a fixed 0.187 dB trim with HF Lift off.
+Drag the bottom-right corner to resize the editor. The header offers **Off** (1×), **2×** and **4×** oversampling. Ctrl+click any of these keys to restore 4×.
+
+**HF Lift** below Output starts on. Switch it off when stacking TubeBox across several buses to reduce the presence lift around 5–6 kHz. The correction runs after saturation and retains the high-frequency roll-off. Changes fade over 25 ms. Auto Gain adds a fixed 0.187 dB trim with HF Lift off.
 
 **Zero Latency** starts off. For live monitoring, stop playback, enable it and let the host update delay compensation. It runs at the session sample rate with a minimum-phase filter, no lookahead and no added sample delay. The oversampling selector is disabled while monitoring and retains its previous setting. Disable Zero Latency for 2× or 4× oversampling when mixing, especially with bright sources or strong drive. The monitoring path changes phase and can produce more aliasing than oversampling.
 
@@ -58,7 +60,7 @@ Each stage meter shows how much that tube reshapes the signal. **SATURATION** fo
 
 The percentage is the RMS difference divided by the RMS reference level over 40 ms, with DC removed per channel.
 
-Green indicates a change below 1%, amber starts at 1%, and coral starts at 5%. The measurement includes peak compression and changes to the fundamental, so it differs from THD. Check **OUTPUT** for peak levels. Closing the editor suspends the meters. On reopening during playback, the saturation display allows about 320 ms for its reference and first complete measurement. The meters have no effect on audio.
+Green indicates a change below 1%, amber starts at 1%, and coral starts at 5%. The measurement includes peak compression and changes to the fundamental, so it differs from THD. The vertical **OUTPUT** meter shows left and right peaks in dBFS. Closing the editor suspends the meters. On reopening during playback, the saturation display allows about 320 ms for its reference and first complete measurement. The meters have no effect on audio.
 
 ## Build on Windows
 
@@ -82,7 +84,7 @@ See the [Windows test report](docs/validation-1.4.md) for frequency sweeps, dist
 - [TubeBox.cpp](Source/TubeBox.cpp) handles host parameters, saved state, smoothing and gain compensation. [Panel.h](Source/Panel.h) implements the editor.
 - [calibrate.py](Source/calibrate.py) regenerates the Auto Gain tables in `Source/FixedGain.h` and `Source/StageGain.h` using Python and NumPy. Normal builds use the checked-in table.
 - [AutoGainTests.cpp](Tests/AutoGainTests.cpp) compares block-settled gain with sample-wise gain exactly and checks that changing controls are never cached. It can be built independently of JUCE: `g++ -std=c++17 -O3 Tests/AutoGainTests.cpp -o /tmp/TubeBoxAutoGainTests && /tmp/TubeBoxAutoGainTests` (Linux).
-- [PanelTests.cpp](Tests/PanelTests.cpp) exercises control resets, linking and meter behaviour in an offscreen editor.
+- [PanelTests.cpp](Tests/PanelTests.cpp) exercises resizing, hit targets, control resets, linking and meter behaviour in an offscreen editor.
 - [compare.py](Tests/compare.py) compares two VST3 builds with Python, NumPy and Pedalboard. Run `python Tests/compare.py <reference.vst3> <candidate.vst3>` to check state transfer, mono and stereo renders across six sample rates, and bypass.
 - [measure.py](Tests/measure.py) measures sweeps, harmonics, intermodulation, alias components and Auto Gain with synthetic signals. Run `python Tests/measure.py <candidate.vst3> build/measure` with NumPy and Pedalboard.
 - [FirTests.cpp](Tests/FirTests.cpp) compares the SSE2 FIR against the original scalar calculation bit for bit for every filter bank and four history alignments. [FirBenchmark.cpp](Tests/FirBenchmark.cpp) checks full stereo DSP render digests across six sample rates and four modes, and benchmarks the FIR paths without needing JUCE. The FIR uses SSE2 on supported compiler targets and retains the scalar implementation elsewhere.

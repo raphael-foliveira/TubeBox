@@ -229,6 +229,22 @@ int main(){
         for(size_t j=i+1;j<std::size(controls);++j)
             check(!controls[i]->getBounds().intersects(controls[j]->getBounds()),"control overlap");
     }
+    // Validate transformed mouse targets as well as the design-space layout.
+    editor->setVisible(true); // JUCE excludes hidden components from hit testing.
+    check(editor->isResizable(),"host resizing");
+    for(int width:{720,1080,1296,1728,panel::panelWidth}){
+        editor->setSize(width,width/2);
+        for(auto* control:controls){
+            const auto box=editor->getLocalArea(control,control->getLocalBounds());
+            check(editor->getLocalBounds().contains(box),"scaled bounds");
+            auto* target=editor->getComponentAt(box.getCentre());
+            check(target==control || control->isParentOf(target),"scaled mouse target");
+        }
+        for(auto& key:editor->os.keys){
+            auto centre=editor->getLocalPoint(&key,key.getLocalBounds().getCentre());
+            check(editor->getComponentAt(centre)==&key,"oversampling mouse target");
+        }
+    }
     check(editor->lift.getTooltip().isEmpty(),"HF Lift has no tooltip");
     check(!editor->autoGain.getTooltip().isEmpty(),"Auto Gain tooltip");
     check(!proc->params.getParameter("iolink") && proc->params.getParameter("autogain"),"gain controls");
@@ -263,8 +279,21 @@ int main(){
     check(proc->getLatencySamples()==0 && !editor->os.isEnabled(),"zero latency panel");
     click(editor->zero);
     check(editor->os.isEnabled() && proc->getLatencySamples()==80,"restore latency");
-    editor->os.setSelectedId(1,sendNotificationSync);click(editor->os);
-    check(editor->os.getSelectedId()==3,"OS default");
+    auto* factor=proc->params.getParameter("oversampling");
+    factor->setValueNotifyingHost(.5f);
+    check(editor->os.keys[1].getToggleState(),"host OS selection");
+    editor->zero.setToggleState(true,sendNotificationSync);
+    check(!editor->os.keyPressed(KeyPress(KeyPress::rightKey)),"OS keys disabled");
+    click(editor->zero);
+    check(editor->os.keys[1].getToggleState() && factor->getValue()==.5f,"remember OS");
+    check(editor->os.keyPressed(KeyPress(KeyPress::leftKey)) && factor->getValue()==0,"OS keyboard");
+    for(int i=0;i<3;++i){
+        auto& key=editor->os.keys[i];
+        key.onClick();
+        check(key.getToggleState() && proc->os->load()==i,"OS choice");
+        click(key);
+        check(editor->os.keys[2].getToggleState() && proc->os->load()==2,"OS default");
+    }
     for(auto& s:k){
         auto val=s.getMinimum()<0?0:50;
         s.setValue(18,sendNotificationSync);click(s);
