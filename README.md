@@ -1,6 +1,6 @@
 # TubeBox
 
-**DundasDSP · VST3 · 1.7.0**
+**DundasDSP · VST3 · 1.8.0**
 
 TubeBox is a two-stage saturation effect for mono and stereo tracks. Drive the Pentode and Triode independently, or use Balance to trade drive between them. Both channels use the same transfer curves.
 
@@ -10,7 +10,13 @@ TubeBox is a two-stage saturation effect for mono and stereo tracks. Drive the P
 
 Close your audio host, extract the release ZIP and copy `TubeBox.vst3` to `C:\Program Files\Common Files\VST3\`. Keep a single copy in the host's scan paths. Reopen the host and rescan if needed.
 
-**Version 1.7** speeds up oversampling on SSE2 processors and reduces processing time after bypass fades to dry. See the [bypass measurements and tradeoffs](docs/bypass.md).
+**Version 1.8** introduces a resizable DundasDSP editor with direct oversampling keys, a vertical output meter and a power button in the header. Audio processing and saved settings are unchanged from 1.7. See the [bypass measurements](docs/bypass.md).
+
+## License and source
+
+TubeBox is distributed under the [GNU Affero General Public License v3](LICENSE), without warranty. The [1.8.0 corresponding source](https://github.com/raphael-foliveira/TubeBox/releases/download/v1.8.0/TubeBox-1.8.0-Corresponding-Source.zip) includes the plugin, tests, build instructions, JUCE 8.0.8 and dependency notices. The Windows ZIP also includes the license and third-party notices.
+
+## Compatibility
 
 **Upgrading from versions before 1.6** — I/O Link has been removed. If you used it, check the level of those instances and adjust Output manually. Saved Input, Output and Auto Gain settings are retained. Automation of the old link no longer applies.
 

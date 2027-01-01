@@ -452,7 +452,7 @@ struct Editor final:AudioProcessorEditor,private Timer {
         }
         label("dBFS",752,381,76,15,10.5f,dim);
         label("Drag to adjust. Ctrl-click or double-click a knob to reset. Click a value to edit.",20,403,660,25,12,dim,false,Justification::centredLeft);
-        label("TubeBox   1.7.0",696,403,134,25,11.5f,muted,true,Justification::centredRight);
+        label("TubeBox   1.8.0",696,403,134,25,11.5f,muted,true,Justification::centredRight);
     }
 };
 }
